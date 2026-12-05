@@ -145,7 +145,7 @@ final class AutomationControl {
                             width: region.width, height: region.height)
         RecordingSession.begin(displayID: display.displayID, sourceRect: region,
             pixelSize: CGSize(width: max(2, Int(region.width * scale) & ~1), height: max(2, Int(region.height * scale) & ~1)),
-            globalRegion: global, output: output, audio: try Self.audio(r), controlReply: reply)
+            globalRegion: global, output: output, audio: try Self.audio(r), camera: try Self.camera(r), controlReply: reply)
     }
 
     /// Automatic recordings are silent unless the request asks for audio, so the user's mic never turns on by surprise.
@@ -158,6 +158,18 @@ final class AutomationControl {
             choice.mic = device
         }
         return choice
+    }
+}
+
+extension AutomationControl {
+    /// Automatic recordings never turn the camera on unless asked; it must already be allowed.
+    static func camera(_ r: [String: Any]) throws -> AVCaptureDevice? {
+        guard let id = r["camera"] as? String else { return nil }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw ControlError("Grant QuickShot Camera access in System Settings first (pick a camera in the Record toolbar once)") }
+        let device = id == "default" ? (RecordingCamera.saved ?? AVCaptureDevice.default(for: .video))
+            : RecordingCamera.cameras.first { $0.uniqueID == id || $0.localizedName == id }
+        guard let device else { throw ControlError("Camera not found: \(id)") }
+        return device
     }
 }
 

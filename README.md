@@ -24,26 +24,27 @@ Prefer building from source? `git clone https://github.com/dertuman/quickshot &&
 
 - **fn+⌃** (left control) freezes all your screens under a dimmed overlay. Drag to select. Press it again to bail out, same as Esc.
 - Grab the corner and edge handles to resize the selection. Your drawings stay pinned to the screen content while you do.
-- **Drag inside the selection to draw**: a red arrow by default. The toolbar under the selection switches tools: **Move**, **Arrow**, **Box**.
+- **Drag inside the selection to draw**: a red arrow by default. The toolbar under the selection switches tools: **Move**, **Arrow**, **Line**, **Box**.
 - **Slam the spacebar** (or ⏎, ⌘C, ⌃C) and the annotated shot is on your clipboard. The whole thing is fn+⌃, drag, space. Press space without selecting anything and you get the whole screen under the pointer. **Save…** (or ⌘S) writes a PNG instead. **Esc** bails out.
 - **Send to T3** (`T` or the **T3** button) starts a new [T3 Code](https://t3.codes) thread with the screenshot attached, in `~/Documents/GitHub` by default. Change the folder with `defaults write com.alex.quickshot T3Project /path/to/project`. The message also says which app and window the screenshot was taken in (and the page address in a browser, without its query string), and if the project has a locator at `scripts/where` it runs it on the screenshot while you type and includes where that screen is in the code, so the agent starts at the right file. Point it at another program with `defaults write com.alex.quickshot T3Locator /path/to/program`; it is called as `<program> --image <png> [--url <page>]` and its output is used when it exits 0.
 - **Both ⌘ keys** (left and right together), from anywhere: the screen under the pointer (or the front window, set in the menu bar menu under Both ⌘ to T3) is screenshotted and flies straight into T3 Code, attached in the composer of your default target (a new thread in Home to start with), ready for your prompt. No questions first. A chip then shows bottom right where it went: click it to send the same screenshot to a new thread in another project or to an existing thread (type to filter, ↵ to send), or press ⌘D there to make the highlighted target the default for every later screenshot. Sending it elsewhere takes it back out of the first target, so no empty draft is left. `quickshotctl quickchat [--pick] [--capture screen|window]` does the same.
 - **While recording**, the menu bar icon shows the elapsed time. Click it (or press fn+⌃) to stop.
 - **History** keeps your last 100 captures (screenshots and recordings). Open **History…** from the menu bar icon, click any shot to preview it, and hit **Copy** (or ⏎, or double-click) to put it back on your clipboard, ready to paste anywhere. Toggle **Keep History** in the menu to turn it off; nothing is stored while it's off.
 - **Record** (or R) records the selected region instead: a thin red border marks it, the menu bar icon becomes a red stop button, and fn+⌃ (or clicking it) stops. The MP4 lands on your Desktop with the file already on your clipboard, ready to paste into Slack or wherever. 60 fps, H.264, tiny files.
-- **Audio** sits next to Record: pick a microphone and turn computer audio on or off. Both are remembered and mixed into one track. While recording, a small bar under the region shows a live level for each source and a Stop button (QuickShot's own windows never appear in the video).
+- **Audio** sits next to Record: pick a microphone and turn computer audio on or off. Both are remembered and mixed into one track. The camera picker puts you in a round bubble over the selection: drag it to move, drag its edge to resize. It is recorded into the video, and its position, size and camera are remembered. While recording, a small bar under the region shows a live level for each source and a Stop button (QuickShot's own windows never appear in the video).
 
 Keyboard while the overlay is up:
 
 | Key | Does |
 | --- | --- |
 | `A` | Arrow tool |
+| `L` | Line tool (plain, no arrowhead) |
 | `B` | Box tool |
 | `R` | Record the selection as MP4 |
 | `T` | Send to T3 Code as a new thread (optional prompt; T3 stays in the background) |
 | `M` or `V` | Move tool (drag inside to reposition the selection) |
 | Arrow keys | Nudge the selection 1pt (`Shift`: 10pt, `Option`: resize) |
-| `Shift` while dragging | Square selection or box, arrow snaps to 45° |
+| `Shift` while dragging | Square selection or box, arrow and line snap to 45° |
 | Click (no drag) | Select the window under the pointer |
 | Double-click inside | Copy and close |
 | `⌘Z` | Undo last drawing |

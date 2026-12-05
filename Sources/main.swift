@@ -10,11 +10,13 @@ import AVKit
 enum Tool: Int {
     case move = 0
     case arrow = 1
-    case box = 2
+    case line = 2
+    case box = 3
 }
 
 enum Annotation {
     case arrow(from: NSPoint, to: NSPoint)
+    case line(from: NSPoint, to: NSPoint)
     case box(rect: NSRect)
 }
 
@@ -43,6 +45,13 @@ func drawAnnotation(_ a: Annotation) {
         tri.line(to: p2)
         tri.close()
         tri.fill()
+    case .line(let from, let to):
+        let path = NSBezierPath()
+        path.lineWidth = 4
+        path.lineCapStyle = .round
+        path.move(to: from)
+        path.line(to: to)
+        path.stroke()
     case .box(let rect):
         let path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
         path.lineWidth = 4
@@ -365,6 +374,8 @@ final class OverlayView: NSView {
             switch tool {
             case .arrow:
                 draft = .arrow(from: dragStart, to: shift ? Self.snap45(from: dragStart, to: p) : p)
+            case .line:
+                draft = .line(from: dragStart, to: shift ? Self.snap45(from: dragStart, to: p) : p)
             case .box:
                 draft = .box(rect: Self.rect(from: dragStart, to: p, square: shift))
             case .move:
@@ -387,7 +398,7 @@ final class OverlayView: NSView {
             if let d = draft {
                 let keep: Bool
                 switch d {
-                case .arrow(let f, let t): keep = hypot(t.x - f.x, t.y - f.y) > 4
+                case .arrow(let f, let t), .line(let f, let t): keep = hypot(t.x - f.x, t.y - f.y) > 4
                 case .box(let r): keep = r.width > 4 || r.height > 4
                 }
                 if keep { annotations.append(d) }
@@ -551,6 +562,8 @@ final class OverlayView: NSView {
             needsDisplay = true
         } else if key == "a" {
             selectTool(.arrow)
+        } else if key == "l" {
+            selectTool(.line)
         } else if key == "b" {
             selectTool(.box)
         } else if key == "r" {
@@ -590,13 +603,14 @@ final class OverlayView: NSView {
     // MARK: Toolbar
 
     private func buildToolbar() -> NSView {
-        let control = NSSegmentedControl(labels: ["Move", "Arrow", "Box"],
+        let control = NSSegmentedControl(labels: ["Move", "Arrow", "Line", "Box"],
                                          trackingMode: .selectOne,
                                          target: self, action: #selector(toolChanged(_:)))
         control.selectedSegment = tool.rawValue
         control.setToolTip("Move the selection (M)", forSegment: 0)
         control.setToolTip("Arrow (A, Shift snaps to 45°)", forSegment: 1)
-        control.setToolTip("Box (B, Shift for a square)", forSegment: 2)
+        control.setToolTip("Line (L, Shift snaps to 45°)", forSegment: 2)
+        control.setToolTip("Box (B, Shift for a square)", forSegment: 3)
         toolControl = control
 
         let undoButton = NSButton(title: "Undo", target: self, action: #selector(undoPressed))
@@ -619,7 +633,8 @@ final class OverlayView: NSView {
 
         let micPopup = RecordingAudio.micPopup(target: self, action: #selector(micChanged(_:)))
         let systemPopup = RecordingAudio.systemPopup(target: self, action: #selector(systemAudioChanged(_:)))
-        let recordGroup = NSStackView(views: [recordButton, micPopup, systemPopup])
+        let cameraPopup = RecordingCamera.popup(target: self, action: #selector(cameraChanged(_:)))
+        let recordGroup = NSStackView(views: [recordButton, micPopup, systemPopup, cameraPopup])
         recordGroup.spacing = 4
 
         let stack = NSStackView(views: [control, undoButton, recordGroup, t3Button, copyButton, saveButton, cancelButton])
@@ -653,6 +668,13 @@ final class OverlayView: NSView {
         bar.setFrameOrigin(NSPoint(x: x, y: y))
         bar.isHidden = false
         window?.invalidateCursorRects(for: self)
+        // A picked camera shows its bubble with the selection, ready to place before recording.
+        let global = sel.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)
+        if CameraBubble.shared.isShowing {
+            CameraBubble.shared.follow(global)
+        } else if !RecordingCamera.denied, let device = RecordingCamera.saved {
+            CameraBubble.shared.show(device: device, in: global)
+        }
     }
 
     @objc private func toolChanged(_ sender: NSSegmentedControl) {
@@ -670,6 +692,27 @@ final class OverlayView: NSView {
     @objc private func systemAudioChanged(_ sender: NSPopUpButton) {
         RecordingAudio.systemAudio = sender.indexOfSelectedItem == 1
         window?.makeFirstResponder(self)
+    }
+    /// Picking a camera shows the bubble right away so it can be placed before recording.
+    /// It is remembered, and later recordings start it on their own; screenshots never do.
+    @objc private func cameraChanged(_ sender: NSPopUpButton) {
+        defer { window?.makeFirstResponder(self) }
+        let id = sender.selectedItem?.representedObject as? String
+        if id == "settings" {
+            sender.selectItem(at: 0)
+            session?.dismiss()
+            RecordingCamera.openSettings()
+            return
+        }
+        RecordingCamera.savedID = id
+        guard let device = RecordingCamera.saved, let sel = selection else {
+            CameraBubble.shared.hide()
+            return
+        }
+        CameraBubble.shared.show(device: device, in: sel.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)) { _ in
+            // A first-time prompt may have been refused: show that in the menu too.
+            RecordingCamera.fill(sender)
+        }
     }
     @objc private func copyPressed() { session?.copyAndFinish(from: self) }
     @objc private func savePressed() { session?.saveAndFinish(from: self) }
@@ -1506,13 +1549,16 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
     private var markers: [[String: Any]] = []
     private var automated = false
     private let audio: AudioChoice
+    private let camera: AVCaptureDevice?
+    private let globalRegion: NSRect
     private var hud: RecordingHUD?
     private let sampleQueue = DispatchQueue(label: "quickshot.samples")
 
     var controlStatus: [String: Any] {
         ["state": finalized ? "finished" : (stopping ? "stopping" : (startedAt == nil ? "starting" : "recording")),
          "path": fileURL.path, "elapsed": startedAt.map { Date().timeIntervalSince($0) } ?? 0,
-         "markers": markers, "microphone": audio.mic?.localizedName ?? NSNull(), "systemAudio": audio.system]
+         "markers": markers, "microphone": audio.mic?.localizedName ?? NSNull(), "systemAudio": audio.system,
+         "camera": cameraShown ? (camera?.localizedName ?? NSNull()) : NSNull()]
     }
 
     func mark(_ label: String) -> [String: Any] {
@@ -1523,21 +1569,23 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
 
     static func begin(displayID: CGDirectDisplayID, sourceRect: CGRect,
                       pixelSize: CGSize, globalRegion: NSRect, output: URL? = nil,
-                      audio: AudioChoice = .none,
+                      audio: AudioChoice = .none, camera: AVCaptureDevice? = nil,
                       controlReply: (([String: Any]) -> Void)? = nil) {
         guard current == nil else { return }
         let session = RecordingSession(displayID: displayID, sourceRect: sourceRect,
                                        pixelSize: pixelSize, globalRegion: globalRegion, output: output,
-                                       audio: audio, controlReply: controlReply)
+                                       audio: audio, camera: camera, controlReply: controlReply)
         current = session
         session.start()
     }
 
     private init(displayID: CGDirectDisplayID, sourceRect: CGRect,
                  pixelSize: CGSize, globalRegion: NSRect, output: URL?,
-                 audio: AudioChoice, controlReply: (([String: Any]) -> Void)?) {
+                 audio: AudioChoice, camera: AVCaptureDevice?, controlReply: (([String: Any]) -> Void)?) {
         self.displayID = displayID
         self.audio = audio
+        self.camera = camera
+        self.globalRegion = globalRegion
         self.sourceRect = sourceRect
         self.pixelSize = pixelSize
 
@@ -1568,7 +1616,38 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         }
     }
 
+    /// True when the camera bubble is live and let into the video.
+    private var cameraShown = false
+
+    /// With a camera, the bubble goes up first and the stream waits for its first picture, so the
+    /// video never opens on an empty circle. A camera that is off or refused leaves it out.
     private func start() {
+        guard let camera else { return startStream() }
+        CameraBubble.shared.show(device: camera, in: globalRegion) { live in
+            guard !self.finalized else { return }
+            self.cameraShown = live
+            if !live {
+                CameraBubble.shared.hide()
+                if !self.automated { self.cameraNotice() }
+            }
+            self.startStream()
+        }
+    }
+
+    private func cameraNotice() {
+        let alert = NSAlert()
+        alert.messageText = "Recording without your camera"
+        alert.informativeText = RecordingCamera.denied
+            ? "QuickShot is not allowed to use the camera. Allow it in System Settings, Privacy & Security, Camera."
+            : "The camera could not start. It may be in use by another app."
+        alert.addButton(withTitle: "Record Anyway")
+        if RecordingCamera.denied { alert.addButton(withTitle: "Open Settings") }
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertSecondButtonReturn { RecordingCamera.openSettings() }
+    }
+
+    private func startStream() {
+        let bubbleID = cameraShown ? CameraBubble.shared.windowID : nil
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
             guard let display = content?.displays.first(where: { $0.displayID == self.displayID }) else {
                 DispatchQueue.main.async { self.fail(error) }
@@ -1587,9 +1666,11 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
                     cfg.captureMicrophone = true
                     cfg.microphoneCaptureDeviceID = mic.uniqueID
                 }
-                // Leave out QuickShot's own windows (the recording controls) wherever they sit.
+                // Leave out QuickShot's own windows (the recording controls) wherever they sit,
+                // except the camera bubble, which belongs in the video.
                 let me = content?.applications.filter { $0.processID == getpid() } ?? []
-                let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+                let bubble = content?.windows.filter { bubbleID != nil && $0.windowID == bubbleID } ?? []
+                let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: bubble)
 
                 self.writer = try RecordingWriter(url: self.fileURL, size: self.pixelSize,
                                                   system: self.audio.system, mic: self.audio.mic != nil)
@@ -1634,6 +1715,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         hud?.showSaving()
         AppDelegate.shared?.setRecording(false)
         stream?.stopCapture { error in
+            DispatchQueue.main.async { CameraBubble.shared.hide() }
             self.sampleQueue.async {
                 guard let writer = self.writer else { return }
                 writer.finish { writeError in
@@ -1656,6 +1738,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         finalized = true
         borderWindow.orderOut(nil)
         hud?.close()
+        CameraBubble.shared.hide()
         AppDelegate.shared?.setRecording(false)
         RecordingSession.current = nil
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
@@ -1687,6 +1770,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         stream?.stopCapture { _ in }
         borderWindow.orderOut(nil)
         hud?.close()
+        CameraBubble.shared.hide()
         AppDelegate.shared?.setRecording(false)
         RecordingSession.current = nil
         let result: [String: Any] = ["ok": false, "state": "failed", "error": error?.localizedDescription ?? "Unknown error"]
@@ -1911,10 +1995,11 @@ final class CaptureSession {
                                   y: view.screenFrame.origin.y + sel.minY,
                                   width: sel.width, height: sel.height)
         let displayID = view.displayID
-        dismiss()
+        dismiss(keepCamera: true)
         RecordingSession.begin(displayID: displayID, sourceRect: sourceRect,
                                pixelSize: CGSize(width: pw, height: ph),
-                               globalRegion: globalRegion, audio: RecordingAudio.saved)
+                               globalRegion: globalRegion, audio: RecordingAudio.saved,
+                               camera: RecordingCamera.saved)
     }
 
     func saveAndFinish(from view: OverlayView) {
@@ -1936,7 +2021,9 @@ final class CaptureSession {
         }
     }
 
-    func dismiss() {
+    /// The camera stays on only when the selection turns into a recording.
+    func dismiss(keepCamera: Bool = false) {
+        if !keepCamera { CameraBubble.shared.hide() }
         for win in windows {
             win.orderOut(nil)
             win.contentView = nil
