@@ -103,6 +103,7 @@ final class OverlayView: NSView {
 
     private var toolbar: NSView?
     private var toolControl: NSSegmentedControl?
+    private var cameraPopup: NSPopUpButton?
 
     private var hoveredHandle: Handle?
     private var handleHover: [Handle: CGFloat] = [:]
@@ -500,6 +501,11 @@ final class OverlayView: NSView {
     /// so drive the cursor straight off the pointer position.
     private func applyCursor(at p: NSPoint) {
         guard !pushedCursor else { return }
+        // The camera bubble shows its own pointer (move, resize, close).
+        if let win = window, CameraBubble.shared.owns(win.convertPoint(toScreen: convert(p, to: nil))) {
+            CameraBubble.shared.refreshCursor()
+            return
+        }
         if overToolbar(p) {
             NSCursor.arrow.set()
         } else if let h = hoveredHandle {
@@ -634,6 +640,9 @@ final class OverlayView: NSView {
         let micPopup = RecordingAudio.micPopup(target: self, action: #selector(micChanged(_:)))
         let systemPopup = RecordingAudio.systemPopup(target: self, action: #selector(systemAudioChanged(_:)))
         let cameraPopup = RecordingCamera.popup(target: self, action: #selector(cameraChanged(_:)))
+        self.cameraPopup = cameraPopup
+        NotificationCenter.default.addObserver(self, selector: #selector(cameraClosed),
+                                               name: CameraBubble.closedNotification, object: nil)
         let recordGroup = NSStackView(views: [recordButton, micPopup, systemPopup, cameraPopup])
         recordGroup.spacing = 4
 
@@ -713,6 +722,9 @@ final class OverlayView: NSView {
             // A first-time prompt may have been refused: show that in the menu too.
             RecordingCamera.fill(sender)
         }
+    }
+    @objc private func cameraClosed() {
+        if let cameraPopup { RecordingCamera.fill(cameraPopup) }
     }
     @objc private func copyPressed() { session?.copyAndFinish(from: self) }
     @objc private func savePressed() { session?.saveAndFinish(from: self) }

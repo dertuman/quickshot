@@ -65,16 +65,23 @@ enum RecordingCamera {
     }
 }
 
-/// A round, draggable live camera bubble. It is a QuickShot window that a recording lets through
-/// on purpose, so what you see on screen is exactly what lands in the video.
+/// A round live camera bubble. The picture is a QuickShot window that a recording lets through on
+/// purpose, so what you see is exactly what lands in the video. Its hover controls (close, resize)
+/// sit in a second window that recordings leave out, so they never show in the video.
 final class CameraBubble: NSObject {
     static let shared = CameraBubble()
+    /// Posted when the user closes the bubble with its × (the camera choice is then off).
+    static let closedNotification = Notification.Name("QuickShotCameraBubbleClosed")
 
     private static let xKey = "cameraBubbleX", yKey = "cameraBubbleY", sizeKey = "cameraBubbleSize"
     static let minSize: CGFloat = 80, maxSize: CGFloat = 480, defaultSize: CGFloat = 180, margin: CGFloat = 24
+    /// How far the controls window reaches past the circle, so the knob and × fit on its edge.
+    static let controlsPad: CGFloat = 16
 
     private var panel: NSPanel?
     private var view: CameraBubbleView?
+    private var controls: NSPanel?
+    private var controlsView: CameraBubbleControlsView?
     private var session: AVCaptureSession?
     private var device: AVCaptureDevice?
     private let queue = DispatchQueue(label: "quickshot.camera")
@@ -90,13 +97,23 @@ final class CameraBubble: NSObject {
     /// True once the camera delivers a picture (false when access is off or it failed).
     var isLive: Bool { ready && session != nil }
 
+    /// Whether a global point is over the bubble or its controls, so the selection overlay leaves
+    /// the pointer to the bubble there.
+    func owns(_ global: NSPoint) -> Bool {
+        guard isShowing, let c = controls else { return false }
+        return c.frame.contains(global) && controlsView?.hitPart(c.convertPoint(fromScreen: global)) != nil
+    }
+
+    func refreshCursor() { controlsView?.refreshCursor() }
+
     /// Shows the bubble inside `area` and starts the camera. `completion(true)` once the picture is live,
     /// `false` when access is off or the camera failed; it is called on the main thread.
     func show(device: AVCaptureDevice, in area: NSRect, completion: ((Bool) -> Void)? = nil) {
         self.area = area
-        if panel == nil { buildPanel() }
+        if panel == nil { buildPanels() }
         place()
         panel?.orderFrontRegardless()
+        controls?.orderFrontRegardless()
         if self.device?.uniqueID == device.uniqueID, session != nil {
             if let completion { ready ? completion(true) : waiters.append(completion) }
             return
@@ -133,7 +150,17 @@ final class CameraBubble: NSObject {
     func hide() {
         generation += 1
         stopCamera()
+        controlsView?.hovered = nil
         panel?.orderOut(nil)
+        controls?.orderOut(nil)
+    }
+
+    /// The × on the bubble: off now and for later recordings, until a camera is picked again.
+    fileprivate func closeByUser() {
+        hide()
+        RecordingCamera.savedID = nil
+        NSCursor.arrow.set()
+        NotificationCenter.default.post(name: Self.closedNotification, object: nil)
     }
 
     private func showDenied() {
@@ -194,13 +221,15 @@ final class CameraBubble: NSObject {
 
     private var size: CGFloat {
         let saved = CGFloat(UserDefaults.standard.double(forKey: Self.sizeKey))
-        let wanted = saved > 0 ? saved : Self.defaultSize
-        return max(Self.minSize, min(wanted, Self.maxSize, max(Self.minSize, min(area.width, area.height) - 8)))
+        return limited(saved > 0 ? saved : Self.defaultSize)
+    }
+
+    private func limited(_ d: CGFloat) -> CGFloat {
+        max(Self.minSize, min(d, Self.maxSize, max(Self.minSize, min(area.width, area.height) - 8)))
     }
 
     /// Remembered as the center's fraction of the area, so it lands in the same spot on any region.
     private func place() {
-        guard let panel else { return }
         let d = size
         var center: NSPoint
         if UserDefaults.standard.object(forKey: Self.xKey) != nil {
@@ -210,8 +239,16 @@ final class CameraBubble: NSObject {
             let m = min(Self.margin, max(0, (min(area.width, area.height) - d) / 2))
             center = NSPoint(x: area.minX + m + d / 2, y: area.minY + m + d / 2)
         }
-        panel.setFrame(clamped(NSRect(x: center.x - d / 2, y: center.y - d / 2, width: d, height: d)), display: true)
+        setFrame(clamped(NSRect(x: center.x - d / 2, y: center.y - d / 2, width: d, height: d)))
+    }
+
+    var frame: NSRect { panel?.frame ?? .zero }
+
+    private func setFrame(_ r: NSRect) {
+        panel?.setFrame(r, display: true)
         view?.updateShape()
+        controls?.setFrame(r.insetBy(dx: -Self.controlsPad, dy: -Self.controlsPad), display: true)
+        controlsView?.needsDisplay = true
     }
 
     private func clamped(_ r: NSRect) -> NSRect {
@@ -221,72 +258,70 @@ final class CameraBubble: NSObject {
         return r
     }
 
-    fileprivate func dragged(to frame: NSRect) {
-        guard let panel else { return }
-        panel.setFrame(clamped(frame), display: true)
-    }
-
-    fileprivate func resized(by delta: CGFloat) {
-        guard let panel else { return }
-        resized(to: panel.frame.width + delta)
-    }
+    fileprivate func moved(to r: NSRect) { setFrame(clamped(r)) }
 
     /// Keeps the center where it is.
     fileprivate func resized(to diameter: CGFloat) {
-        guard let panel else { return }
-        let old = panel.frame
-        let limit = max(Self.minSize, min(Self.maxSize, min(area.width, area.height) - 8))
-        let d = max(Self.minSize, min(diameter, limit))
+        let old = frame
+        let d = limited(diameter)
         guard d != old.width else { return }
-        panel.setFrame(clamped(NSRect(x: old.midX - d / 2, y: old.midY - d / 2, width: d, height: d)), display: true)
-        view?.updateShape()
+        setFrame(clamped(NSRect(x: old.midX - d / 2, y: old.midY - d / 2, width: d, height: d)))
         UserDefaults.standard.set(Double(d), forKey: Self.sizeKey)
         remember()
     }
 
     fileprivate func remember() {
-        guard let panel, area.width > 0, area.height > 0 else { return }
-        let f = panel.frame
+        guard area.width > 0, area.height > 0 else { return }
+        let f = frame
         UserDefaults.standard.set(Double((f.midX - area.minX) / area.width), forKey: Self.xKey)
         UserDefaults.standard.set(Double((f.midY - area.minY) / area.height), forKey: Self.yKey)
     }
 
-    private func buildPanel() {
+    private func makePanel(level: Int) -> NSPanel {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.defaultSize, height: Self.defaultSize),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
         // Above the selection overlay and the recording border.
-        p.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + level)
         p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false
         p.becomesKeyOnlyIfNeeded = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.animationBehavior = .none
-        p.acceptsMouseMovedEvents = true
+        return p
+    }
+
+    private func buildPanels() {
+        let p = makePanel(level: 1)
+        p.ignoresMouseEvents = true
         let v = CameraBubbleView(frame: p.contentLayoutRect)
-        v.bubble = self
         v.autoresizingMask = [.width, .height]
         p.contentView = v
         panel = p
         view = v
+
+        let c = makePanel(level: 2)
+        c.acceptsMouseMovedEvents = true
+        let cv = CameraBubbleControlsView(frame: c.contentLayoutRect)
+        cv.bubble = self
+        cv.autoresizingMask = [.width, .height]
+        c.contentView = cv
+        controls = c
+        controlsView = cv
     }
+
+    fileprivate var isDenied: Bool { view?.state == .denied }
 }
 
+/// The picture: camera preview clipped to a circle, or a short message when there is none.
 final class CameraBubbleView: NSView {
     enum State { case starting, live, denied, failed }
 
-    weak var bubble: CameraBubble?
     var state: State = .starting { didSet { updateState() } }
     private let preview = AVCaptureVideoPreviewLayer()
     private let label = NSTextField(wrappingLabelWithString: "")
-    private var dragStart: NSPoint?
-    private var frameStart: NSRect = .zero
-    private var moved = false
-    private var resizing = false
-    /// Width of the outer ring that resizes instead of moving.
-    private var ringWidth: CGFloat { max(12, bounds.width * 0.12) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -302,14 +337,11 @@ final class CameraBubbleView: NSView {
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.isSelectable = false
         addSubview(label)
-        toolTip = "Drag to move, drag the edge to resize"
         updateShape()
         updateState()
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func attach(_ session: AVCaptureSession) {
         preview.session = session
@@ -341,81 +373,175 @@ final class CameraBubbleView: NSView {
     private func updateState() {
         preview.isHidden = state != .live
         switch state {
-        case .starting: label.stringValue = ""
-        case .live: label.stringValue = ""
+        case .starting, .live: label.stringValue = ""
         case .denied: label.stringValue = "Camera access is off. Click to allow."
         case .failed: label.stringValue = "Camera unavailable"
         }
         label.isHidden = label.stringValue.isEmpty
     }
+}
+
+/// Hover controls over the bubble, in their own window so recordings leave them out: a ring and a
+/// close button and resize knob on the edge. Drag the middle to move, the knob or the edge to resize.
+final class CameraBubbleControlsView: NSView {
+    enum Part { case body, edge, knob, close }
+
+    weak var bubble: CameraBubble?
+    var hovered: Part? { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var dragging: Part?
+    private var dragStart: NSPoint = .zero
+    private var frameStart: NSRect = .zero
+    private var moved = false
+
+    private static let knobRadius: CGFloat = 11, closeRadius: CGFloat = 12
+
+    override var isFlipped: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var circle: NSRect { bounds.insetBy(dx: CameraBubble.controlsPad, dy: CameraBubble.controlsPad) }
+    private var radius: CGFloat { circle.width / 2 }
+    private var center: NSPoint { NSPoint(x: circle.midX, y: circle.midY) }
+    /// On the edge at 45 degrees: × top right, knob bottom right.
+    private var closeCenter: NSPoint { NSPoint(x: center.x + radius * 0.7071, y: center.y + radius * 0.7071) }
+    private var knobCenter: NSPoint { NSPoint(x: center.x + radius * 0.7071, y: center.y - radius * 0.7071) }
+
+    func hitPart(_ p: NSPoint) -> Part? {
+        if hypot(p.x - closeCenter.x, p.y - closeCenter.y) <= Self.closeRadius + 3 { return .close }
+        if hypot(p.x - knobCenter.x, p.y - knobCenter.y) <= Self.knobRadius + 3 { return .knob }
+        let d = hypot(p.x - center.x, p.y - center.y)
+        if d > radius + 4 { return nil }
+        return d > radius - max(10, radius * 0.14) ? .edge : .body
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Nearly invisible fill over the circle: fully clear pixels would let clicks fall through.
+        NSColor(white: 0, alpha: 0.02).setFill()
+        NSBezierPath(ovalIn: circle.insetBy(dx: -4, dy: -4)).fill()
+        guard hovered != nil || dragging != nil else { return }
+
+        let ring = NSBezierPath(ovalIn: circle.insetBy(dx: 1, dy: 1))
+        ring.lineWidth = (hovered == .edge || dragging == .edge) ? 4 : 2.5
+        NSColor.white.setStroke()
+        ring.stroke()
+
+        func disc(_ c: NSPoint, _ r: CGFloat, symbol: String, highlighted: Bool) {
+            let rect = NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowBlurRadius = 3
+            shadow.shadowColor = NSColor(white: 0, alpha: 0.5)
+            shadow.set()
+            NSColor(white: highlighted ? 0.28 : 0.15, alpha: 0.95).setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor(white: 1, alpha: 0.9).setStroke()
+            let border = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
+            border.lineWidth = 1.5
+            border.stroke()
+            if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: r * 0.8, weight: .bold)
+                    .applying(.init(paletteColors: [.white])))
+            {
+                let s = img.size
+                img.draw(in: NSRect(x: c.x - s.width / 2, y: c.y - s.height / 2, width: s.width, height: s.height))
+            }
+        }
+        disc(closeCenter, Self.closeRadius, symbol: "xmark", highlighted: hovered == .close)
+        disc(knobCenter, Self.knobRadius, symbol: "arrow.up.left.and.arrow.down.right",
+             highlighted: hovered == .knob || dragging == .knob)
+    }
+
+    // MARK: Pointer
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect, .cursorUpdate],
                                        owner: self, userInfo: nil))
     }
 
-    private func onRing(_ p: NSPoint) -> Bool {
-        let r = bounds.width / 2
-        return hypot(p.x - bounds.midX, p.y - bounds.midY) > r - ringWidth
+    private func cursor(for part: Part?) -> NSCursor {
+        switch part {
+        case .body: return dragging == .body ? .closedHand : .openHand
+        case .close: return .pointingHand
+        case .knob, .edge:
+            if #available(macOS 15.0, *) { return .frameResize(position: .bottomRight, directions: .all) }
+            return .crosshair
+        case nil: return .arrow
+        }
     }
 
-    private func cursor(at p: NSPoint) -> NSCursor {
-        guard onRing(p) else { return .openHand }
-        // Diagonal resize cursors are not public; the crosshair reads as "grab the edge".
-        return .crosshair
+    /// Called by the selection overlay too, which otherwise keeps setting its crosshair.
+    func refreshCursor() {
+        guard let window else { return }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let part = dragging ?? hitPart(p)
+        hovered = part.map { $0 == .edge ? .edge : $0 } ?? (dragging != nil ? hovered : nil)
+        if part != nil { cursor(for: part).set() }
     }
 
-    override func mouseMoved(with event: NSEvent) {
-        guard dragStart == nil else { return }
-        cursor(at: convert(event.locationInWindow, from: nil)).set()
+    override func mouseMoved(with event: NSEvent) { refreshCursor() }
+    override func mouseEntered(with event: NSEvent) { refreshCursor() }
+    override func cursorUpdate(with event: NSEvent) { refreshCursor() }
+    override func mouseExited(with event: NSEvent) {
+        guard dragging == nil else { return }
+        hovered = nil
     }
-
-    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-    override func mouseExited(with event: NSEvent) { if dragStart == nil { NSCursor.arrow.set() } }
-    override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
 
     override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let part = hitPart(p) else { return }
+        dragging = part
         dragStart = NSEvent.mouseLocation
-        frameStart = window?.frame ?? .zero
+        frameStart = bubble?.frame ?? .zero
         moved = false
-        resizing = onRing(convert(event.locationInWindow, from: nil))
-        (resizing ? NSCursor.crosshair : NSCursor.closedHand).push()
+        cursor(for: part).set()
+        needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = dragStart else { return }
+        guard let part = dragging, part != .close else { return }
         let p = NSEvent.mouseLocation
-        if hypot(p.x - start.x, p.y - start.y) > 2 { moved = true }
-        if resizing {
-            // The edge follows the pointer: the diameter is twice its distance from the center.
-            let center = NSPoint(x: frameStart.midX, y: frameStart.midY)
-            let grabbed = hypot(start.x - center.x, start.y - center.y)
-            let now = hypot(p.x - center.x, p.y - center.y)
+        if hypot(p.x - dragStart.x, p.y - dragStart.y) > 2 { moved = true }
+        switch part {
+        case .knob, .edge:
+            // The edge follows the pointer: the diameter grows by twice its change in distance from the center.
+            let c = NSPoint(x: frameStart.midX, y: frameStart.midY)
+            let grabbed = hypot(dragStart.x - c.x, dragStart.y - c.y)
+            let now = hypot(p.x - c.x, p.y - c.y)
             bubble?.resized(to: frameStart.width + (now - grabbed) * 2)
-        } else {
-            bubble?.dragged(to: frameStart.offsetBy(dx: p.x - start.x, dy: p.y - start.y))
+        default:
+            bubble?.moved(to: frameStart.offsetBy(dx: p.x - dragStart.x, dy: p.y - dragStart.y))
         }
+        cursor(for: part).set()
     }
 
     override func mouseUp(with event: NSEvent) {
-        NSCursor.pop()
-        dragStart = nil
-        resizing = false
+        let part = dragging
+        dragging = nil
+        let p = convert(event.locationInWindow, from: nil)
+        if part == .close, hitPart(p) == .close {
+            bubble?.closeByUser()
+            return
+        }
         if moved {
             bubble?.remember()
-        } else if state == .denied {
+        } else if part == .body, bubble?.isDenied == true {
             RecordingCamera.openSettings()
         }
+        refreshCursor()
+        needsDisplay = true
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard let bubble else { return }
         let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 8
-        bubble?.resized(by: dy)
+        bubble.resized(to: bubble.frame.width + dy)
     }
 
     override func magnify(with event: NSEvent) {
-        bubble?.resized(by: event.magnification * (window?.frame.width ?? 180))
+        guard let bubble else { return }
+        bubble.resized(to: bubble.frame.width * (1 + event.magnification))
     }
 }
