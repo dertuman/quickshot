@@ -53,6 +53,10 @@ final class AutomationControl {
             reply(["ok": true])
             return
         }
+        if r["command"] as? String == "overlay" {
+            try overlay(r, reply: reply)
+            return
+        }
         guard #available(macOS 15.0, *) else { throw ControlError("Recording requires macOS 15 or newer") }
         switch r["command"] as? String {
         case "status":
@@ -170,6 +174,63 @@ extension AutomationControl {
             : RecordingCamera.cameras.first { $0.uniqueID == id || $0.localizedName == id }
         guard let device else { throw ControlError("Camera not found: \(id)") }
         return device
+    }
+}
+
+extension AutomationControl {
+    /// Opens the selection overlay on the main display with a selection (and optional line) already made,
+    /// the same state a user reaches by dragging, so the toolbar, the camera bubble and the composite can be
+    /// checked without moving the pointer. `close` dismisses it like Esc. Points are top-left, main display.
+    func overlay(_ r: [String: Any], reply: @escaping ([String: Any]) -> Void) throws {
+        if r["action"] as? String == "close" {
+            CaptureSession.current?.dismiss()
+            reply(["ok": true, "cameraShowing": CameraBubble.shared.isShowing])
+            return
+        }
+        guard CaptureSession.current == nil, RecordingSession.current == nil else { throw ControlError("A selection or recording is already active") }
+        guard let v = r["rect"] as? [Double], v.count == 4, v.allSatisfy({ $0.isFinite }), v[2] >= 5, v[3] >= 5 else { throw ControlError("--rect X Y WIDTH HEIGHT is required") }
+        CaptureSession.begin()
+        let deadline = Date().addingTimeInterval(8)
+        func ready() {
+            guard let view = CaptureSession.current?.primaryView else {
+                if CaptureSession.current == nil || Date() > deadline { return reply(["ok": false, "error": "The overlay did not open"]) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: ready)
+                return
+            }
+            let h = view.bounds.height
+            let sel = NSRect(x: v[0], y: h - v[1] - v[3], width: v[2], height: v[3]).intersection(view.bounds)
+            view.selection = sel
+            if let l = r["line"] as? [Double], l.count == 4 {
+                view.annotations.append(.line(from: NSPoint(x: sel.minX + l[0], y: sel.maxY - l[1]),
+                                              to: NSPoint(x: sel.minX + l[2], y: sel.maxY - l[3])))
+            }
+            view.updateToolbar()
+            view.needsDisplay = true
+            var result: [String: Any] = ["ok": true, "selection": [sel.minX, h - sel.maxY, sel.width, sel.height]]
+            if let path = r["png"] as? String, path.hasPrefix("/") {
+                if let png = view.renderComposite()?.representation(using: .png, properties: [:]),
+                   (try? png.write(to: URL(fileURLWithPath: path))) != nil { result["png"] = path }
+            }
+            let wantsCamera = !RecordingCamera.denied && RecordingCamera.saved != nil
+            result["camera"] = RecordingCamera.saved?.localizedName ?? NSNull()
+            guard wantsCamera, CameraBubble.shared.isShowing else {
+                result["cameraShowing"] = CameraBubble.shared.isShowing
+                return reply(result)
+            }
+            // Wait for the picture the same way a recording does.
+            func live(_ tries: Int) {
+                if CameraBubble.shared.isLive || tries == 0 {
+                    result["cameraShowing"] = true
+                    result["cameraLive"] = CameraBubble.shared.isLive
+                    result["bubbleWindow"] = CameraBubble.shared.windowID.map { Int($0) } ?? NSNull()
+                    reply(result)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { live(tries - 1) }
+                }
+            }
+            live(60)
+        }
+        ready()
     }
 }
 

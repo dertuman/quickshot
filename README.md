@@ -85,6 +85,8 @@ bin/quickshotctl context
 bin/quickshotctl start --window 4205 --insets 87 0 0 0 --output /absolute/path/demo.mp4
 bin/quickshotctl mark 'clicked Run tests'
 bin/quickshotctl stop
+bin/quickshotctl overlay open --rect 300 200 700 450 --line 40 40 600 380 --png /tmp/shot.png
+bin/quickshotctl overlay close
 ```
 
 Choose the actual window ID from `sources`; IDs change between sessions.

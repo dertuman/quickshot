@@ -1815,6 +1815,11 @@ final class CaptureSession {
         session.start()
     }
 
+    /// The overlay on the main display once it is up (for automation).
+    var primaryView: OverlayView? {
+        views.first { $0.screenFrame == NSScreen.screens.first?.frame } ?? views.first
+    }
+
     /// Normal app windows, front to back, in global Cocoa coordinates. Read before the
     /// overlays exist so they never show up.
     private var appWindows: [AppWindow] = []

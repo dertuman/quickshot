@@ -10,6 +10,11 @@ def main():
     quick = commands.add_parser('quickchat'); quick.add_argument('--pick', action='store_true', default=None); quick.add_argument('--capture', choices=['screen','window'], help='set what both ⌘ captures from now on')
     marker = commands.add_parser('mark'); marker.add_argument('label')
     context = commands.add_parser('context'); context.add_argument('--app')
+    overlay = commands.add_parser('overlay', help='open the selection overlay with a selection made, or close it')
+    overlay.add_argument('action', choices=['open','close'])
+    overlay.add_argument('--rect', type=float, nargs=4, metavar=('X','Y','WIDTH','HEIGHT'), help='selection on the main display, top-left points')
+    overlay.add_argument('--line', type=float, nargs=4, metavar=('X1','Y1','X2','Y2'), help='draw a line, points inside the selection')
+    overlay.add_argument('--png', help='write the composite (what Copy would copy) to this absolute path')
     start = commands.add_parser('start')
     target = start.add_mutually_exclusive_group(required=True)
     target.add_argument('--window', type=int)
@@ -22,6 +27,9 @@ def main():
     start.add_argument('--system-audio', dest='systemAudio', action='store_true', default=None, help='record sound playing on the Mac')
     args = vars(parser.parse_args()); timeout = args.pop('timeout')
     if not 0 < timeout <= 300: parser.error('timeout must be between 0 and 300 seconds')
+    if args['command'] == 'overlay':
+        if args['action'] == 'open' and args.get('rect') is None: parser.error('overlay open requires --rect')
+        if args.get('png'): args['png'] = str(pathlib.Path(args['png']).expanduser().absolute())
     if args['command'] == 'start':
         if args.get('display') is not None and args.get('rect') is None: parser.error('--display requires --rect')
         if args.get('window') is not None and args.get('rect') is not None: parser.error('--window uses --insets, not --rect')
