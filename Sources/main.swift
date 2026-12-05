@@ -1564,13 +1564,28 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
     private let camera: AVCaptureDevice?
     private let globalRegion: NSRect
     private var hud: RecordingHUD?
-    private let sampleQueue = DispatchQueue(label: "quickshot.samples")
+    private let quality: RecordingQuality
+    private let options: RecordingOptions
+    // Frames and sound on their own high-priority queues, so a busy moment on one never delays the other.
+    private let videoQueue = DispatchQueue(label: "quickshot.video", qos: .userInteractive)
+    private let audioQueue = DispatchQueue(label: "quickshot.audio", qos: .userInteractive)
+    private var lastLevel: [SCStreamOutputType: (level: Float, at: CFTimeInterval)] = [:]
 
     var controlStatus: [String: Any] {
         ["state": finalized ? "finished" : (stopping ? "stopping" : (startedAt == nil ? "starting" : "recording")),
          "path": fileURL.path, "elapsed": startedAt.map { Date().timeIntervalSince($0) } ?? 0,
          "markers": markers, "microphone": audio.mic?.localizedName ?? NSNull(), "systemAudio": audio.system,
-         "camera": cameraShown ? (camera?.localizedName ?? NSNull()) : NSNull()]
+         "camera": cameraShown ? (camera?.localizedName ?? NSNull()) : NSNull(),
+         "quality": quality.rawValue, "micMode": Self.micMode]
+    }
+
+    /// The Mic Mode macOS applies (Control Center). Voice Isolation strips music and sounds muffled.
+    static var micMode: String {
+        switch AVCaptureDevice.activeMicrophoneMode {
+        case .voiceIsolation: return "voiceIsolation"
+        case .wideSpectrum: return "wideSpectrum"
+        default: return "standard"
+        }
     }
 
     func mark(_ label: String) -> [String: Any] {
@@ -1582,19 +1597,24 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
     static func begin(displayID: CGDirectDisplayID, sourceRect: CGRect,
                       pixelSize: CGSize, globalRegion: NSRect, output: URL? = nil,
                       audio: AudioChoice = .none, camera: AVCaptureDevice? = nil,
+                      quality: RecordingQuality = .saved, options: RecordingOptions = .init(),
                       controlReply: (([String: Any]) -> Void)? = nil) {
         guard current == nil else { return }
         let session = RecordingSession(displayID: displayID, sourceRect: sourceRect,
                                        pixelSize: pixelSize, globalRegion: globalRegion, output: output,
-                                       audio: audio, camera: camera, controlReply: controlReply)
+                                       audio: audio, camera: camera, quality: quality, options: options,
+                                       controlReply: controlReply)
         current = session
         session.start()
     }
 
     private init(displayID: CGDirectDisplayID, sourceRect: CGRect,
                  pixelSize: CGSize, globalRegion: NSRect, output: URL?,
-                 audio: AudioChoice, camera: AVCaptureDevice?, controlReply: (([String: Any]) -> Void)?) {
+                 audio: AudioChoice, camera: AVCaptureDevice?, quality: RecordingQuality, options: RecordingOptions,
+                 controlReply: (([String: Any]) -> Void)?) {
         self.displayID = displayID
+        self.quality = quality
+        self.options = options
         self.audio = audio
         self.camera = camera
         self.globalRegion = globalRegion
@@ -1658,8 +1678,34 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         if alert.runModal() == .alertSecondButtonReturn { RecordingCamera.openSettings() }
     }
 
+    /// How many display refreshes per video frame: the even cadence closest to 60 fps
+    /// (120 Hz: 2, 240 Hz: 4, 100 Hz: 2 for 50 fps, 144 Hz: 2 for 72 fps).
+    static func refreshStep(_ hz: Double) -> Double {
+        let low = max(1, (hz / 60).rounded(.down)), high = low + 1
+        return abs(log(hz / low / 60)) <= abs(log(hz / high / 60)) ? low : high
+    }
+
+    /// The stream delivers every refresh and the writer keeps every Nth (`framePeriod`), so frames land on an
+    /// even 60 a second (or the nearest steady rate). Letting the stream space frames itself does not work:
+    /// it gates on arrival time, which jitters, so a 1/60 s minimum on a 120 Hz display gives a mix of
+    /// 8, 17 and 25 ms gaps.
+    private var refreshHz: Double {
+        let screen = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID }
+        return Double(max(30, screen?.maximumFramesPerSecond ?? 60))
+    }
+
+    private var frameInterval: CMTime {
+        if options.captureFPS > 0 { return CMTime(seconds: 1 / options.captureFPS, preferredTimescale: 600_000) }
+        return CMTime(seconds: 0.5 / refreshHz, preferredTimescale: 600_000)
+    }
+
+    private var framePeriod: Double {
+        options.captureFPS > 0 ? 0 : Self.refreshStep(refreshHz) / refreshHz
+    }
+
     private func startStream() {
         let bubbleID = cameraShown ? CameraBubble.shared.windowID : nil
+        let interval = frameInterval, period = framePeriod, refresh = 1 / refreshHz
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
             guard let display = content?.displays.first(where: { $0.displayID == self.displayID }) else {
                 DispatchQueue.main.async { self.fail(error) }
@@ -1670,9 +1716,17 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
                 cfg.sourceRect = self.sourceRect
                 cfg.width = Int(self.pixelSize.width)
                 cfg.height = Int(self.pixelSize.height)
-                cfg.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+                cfg.minimumFrameInterval = interval
+                // YUV straight from the capture GPU: the encoder takes it as is, at 40% of the memory traffic of BGRA.
+                cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                cfg.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+                cfg.colorSpaceName = CGColorSpace.sRGB
+                // Room for the encoder to fall a few frames behind without the stream dropping any.
+                cfg.queueDepth = self.options.queueDepth
                 cfg.showsCursor = true
                 cfg.capturesAudio = self.audio.system
+                cfg.sampleRate = 48000
+                cfg.channelCount = 2
                 cfg.excludesCurrentProcessAudio = true
                 if let mic = self.audio.mic {
                     cfg.captureMicrophone = true
@@ -1685,11 +1739,13 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
                 let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: bubble)
 
                 self.writer = try RecordingWriter(url: self.fileURL, size: self.pixelSize,
-                                                  system: self.audio.system, mic: self.audio.mic != nil)
+                                                  system: self.audio.system, mic: self.audio.mic != nil,
+                                                  quality: self.quality, keepTracks: self.options.keepTracks)
+                self.writer?.pace(period: period, refresh: refresh)
                 let stream = SCStream(filter: filter, configuration: cfg, delegate: self)
-                try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.sampleQueue)
-                if self.audio.system { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.sampleQueue) }
-                if self.audio.mic != nil { try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: self.sampleQueue) }
+                try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.videoQueue)
+                if self.audio.system { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.audioQueue) }
+                if self.audio.mic != nil { try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: self.audioQueue) }
                 self.stream = stream
                 stream.startCapture { err in
                     DispatchQueue.main.async {
@@ -1715,8 +1771,14 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         if stopping { return }
         writer?.append(sampleBuffer, type: type)
         guard type != .screen, hud != nil else { return }
+        // The meters redraw at most 30 times a second, however often audio arrives.
         let level = RecordingAudio.level(sampleBuffer)
-        DispatchQueue.main.async { self.hud?.update(type, level: level) }
+        let now = CACurrentMediaTime()
+        let previous = lastLevel[type] ?? (0, 0)
+        let peak = max(level, previous.level)
+        guard now - previous.at >= 1.0 / 30 else { lastLevel[type] = (peak, previous.at); return }
+        lastLevel[type] = (0, now)
+        DispatchQueue.main.async { self.hud?.update(type, level: peak) }
     }
 
     func stop() {
@@ -1728,7 +1790,8 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         AppDelegate.shared?.setRecording(false)
         stream?.stopCapture { error in
             DispatchQueue.main.async { CameraBubble.shared.hide() }
-            self.sampleQueue.async {
+            self.audioQueue.sync {}
+            self.videoQueue.async {
                 guard let writer = self.writer else { return }
                 writer.finish { writeError in
                     DispatchQueue.main.async {
@@ -1759,8 +1822,16 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
             controlStops.forEach { $0(result) }
             return
         }
-        let result: [String: Any] = ["ok": true, "state": "finished", "path": fileURL.path,
+        var result: [String: Any] = ["ok": true, "state": "finished", "path": fileURL.path,
             "duration": startedAt.map { (stoppedAt ?? Date()).timeIntervalSince($0) } ?? 0, "markers": markers]
+        if let writer {
+            var stats = writer.stats.dictionary
+            stats["codec"] = writer.codec.rawValue
+            stats["mbps"] = Double(writer.bitrate) / 1e6
+            stats["quality"] = quality.rawValue
+            stats["micMode"] = Self.micMode
+            result["stats"] = stats
+        }
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: fileURL.path + ".markers.json"), options: .atomic)
         }
@@ -2171,6 +2242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKeyStatusItem: NSMenuItem?
     private var captureMenuItem: NSMenuItem?
     private var keepHistoryMenuItem: NSMenuItem?
+    private var highQualityMenuItem: NSMenuItem?
     private var quickChatCaptureItems: [NSMenuItem] = []
 
     @objc private func setQuickChatCapture(_ sender: NSMenuItem) {
@@ -2211,6 +2283,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keepItem.target = self
         menu.addItem(keepItem)
         keepHistoryMenuItem = keepItem
+        let qualityItem = NSMenuItem(title: "High Quality Recording", action: #selector(toggleQuality), keyEquivalent: "")
+        qualityItem.target = self
+        qualityItem.toolTip = "HEVC at about three times the bitrate, for music and motion. Larger files."
+        menu.addItem(qualityItem)
+        highQualityMenuItem = qualityItem
         menu.addItem(.separator())
         let both = NSMenuItem(title: "Both ⌘ to T3", action: nil, keyEquivalent: "")
         both.isEnabled = false
@@ -2253,6 +2330,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showHistory() {
         HistoryWindowController.show()
+    }
+
+    @objc func toggleQuality() {
+        RecordingQuality.saved = RecordingQuality.saved == .high ? .standard : .high
     }
 
     @objc func toggleHistory() {
@@ -2312,6 +2393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         captureMenuItem?.title = isRecording ? "Stop Recording (fn+⌃)" : "Capture Area (fn+⌃)"
         keepHistoryMenuItem?.state = HistoryStore.shared.isEnabled ? .on : .off
+        highQualityMenuItem?.state = RecordingQuality.saved == .high ? .on : .off
         for mi in quickChatCaptureItems {
             mi.state = mi.representedObject as? String == QuickChat.captureMode.rawValue ? .on : .off
         }

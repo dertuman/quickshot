@@ -25,6 +25,10 @@ def main():
     start.add_argument('--mic', help="record a microphone: 'default', its name or its ID")
     start.add_argument('--camera', help="show the camera bubble in the video: 'default', its name or its ID")
     start.add_argument('--system-audio', dest='systemAudio', action='store_true', default=None, help='record sound playing on the Mac')
+    start.add_argument('--quality', choices=['standard','high'], help='high: HEVC at a higher bitrate (default: the menu choice)')
+    start.add_argument('--capture-fps', dest='captureFps', type=float, help='frames the capture may deliver per second (default: an even 60 for the display)')
+    start.add_argument('--queue-depth', dest='queueDepth', type=int, choices=range(3, 9), metavar='3-8', help='capture buffers in flight (default 6)')
+    start.add_argument('--keep-tracks', dest='keepTracks', action='store_true', default=None, help='keep the separate lossless audio sources next to the MP4')
     args = vars(parser.parse_args()); timeout = args.pop('timeout')
     if not 0 < timeout <= 300: parser.error('timeout must be between 0 and 300 seconds')
     if args['command'] == 'overlay':

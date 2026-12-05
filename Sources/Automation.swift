@@ -149,7 +149,8 @@ final class AutomationControl {
                             width: region.width, height: region.height)
         RecordingSession.begin(displayID: display.displayID, sourceRect: region,
             pixelSize: CGSize(width: max(2, Int(region.width * scale) & ~1), height: max(2, Int(region.height * scale) & ~1)),
-            globalRegion: global, output: output, audio: try Self.audio(r), camera: try Self.camera(r), controlReply: reply)
+            globalRegion: global, output: output, audio: try Self.audio(r), camera: try Self.camera(r),
+            quality: try Self.quality(r), options: Self.options(r), controlReply: reply)
     }
 
     /// Automatic recordings are silent unless the request asks for audio, so the user's mic never turns on by surprise.
@@ -166,6 +167,21 @@ final class AutomationControl {
 }
 
 extension AutomationControl {
+    /// The menu's choice unless the request names one.
+    static func quality(_ r: [String: Any]) throws -> RecordingQuality {
+        guard let raw = r["quality"] as? String else { return .saved }
+        guard let q = RecordingQuality(rawValue: raw) else { throw ControlError("Quality is standard or high") }
+        return q
+    }
+
+    static func options(_ r: [String: Any]) -> RecordingOptions {
+        var o = RecordingOptions()
+        if let v = r["captureFps"] as? Double, v >= 0, v <= 240 { o.captureFPS = v }
+        if let v = r["queueDepth"] as? Int, (3...8).contains(v) { o.queueDepth = v }
+        o.keepTracks = r["keepTracks"] as? Bool ?? false
+        return o
+    }
+
     /// Automatic recordings never turn the camera on unless asked; it must already be allowed.
     static func camera(_ r: [String: Any]) throws -> AVCaptureDevice? {
         guard let id = r["camera"] as? String else { return nil }

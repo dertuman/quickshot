@@ -30,7 +30,7 @@ Prefer building from source? `git clone https://github.com/dertuman/quickshot &&
 - **Both ⌘ keys** (left and right together), from anywhere: the screen under the pointer (or the front window, set in the menu bar menu under Both ⌘ to T3) is screenshotted and flies straight into T3 Code, attached in the composer of your default target (a new thread in Home to start with), ready for your prompt. No questions first. A chip then shows bottom right where it went: click it to send the same screenshot to a new thread in another project or to an existing thread (type to filter, ↵ to send), or press ⌘D there to make the highlighted target the default for every later screenshot. Sending it elsewhere takes it back out of the first target, so no empty draft is left. `quickshotctl quickchat [--pick] [--capture screen|window]` does the same.
 - **While recording**, the menu bar icon shows the elapsed time. Click it (or press fn+⌃) to stop.
 - **History** keeps your last 100 captures (screenshots and recordings). Open **History…** from the menu bar icon, click any shot to preview it, and hit **Copy** (or ⏎, or double-click) to put it back on your clipboard, ready to paste anywhere. Toggle **Keep History** in the menu to turn it off; nothing is stored while it's off.
-- **Record** (or R) records the selected region instead: a thin red border marks it, the menu bar icon becomes a red stop button, and fn+⌃ (or clicking it) stops. The MP4 lands on your Desktop with the file already on your clipboard, ready to paste into Slack or wherever. 60 fps, H.264, tiny files.
+- **Record** (or R) records the selected region instead: a thin red border marks it, the menu bar icon becomes a red stop button, and fn+⌃ (or clicking it) stops. The MP4 lands on your Desktop with the file already on your clipboard, ready to paste into Slack or wherever. 60 fps, H.264, tiny files. Recording music or anything with motion? Turn on **High Quality Recording** in the menu bar menu: HEVC at about three times the bitrate. Sound is always 48 kHz AAC at 320 kbps, full band, encoded once.
 - **Audio** sits next to Record: pick a microphone and turn computer audio on or off. Both are remembered and mixed into one track. The camera picker puts you in a round bubble over the selection: drag it to move, drag its edge to resize. It is recorded into the video, and its position, size and camera are remembered. While recording, a small bar under the region shows a live level for each source and a Stop button (QuickShot's own windows never appear in the video).
 
 Keyboard while the overlay is up:
@@ -60,7 +60,7 @@ Every screenshot tool I tried either lags the moment you plug in a second monito
 
 ## How it works
 
-One Swift file. A menu bar app watches for fn+⌃ with a listen-only event tap (Carbon hotkeys can't see the fn key), snapshots every display with ScreenCaptureKit the moment you press it, and shows the frozen frames under borderless full-screen overlays. Selection, resize handles, and annotations are plain AppKit drawing on top. Copy composites the cropped region and your drawings at full Retina resolution and puts a PNG on the clipboard. Record streams just the selected region through ScreenCaptureKit into a hardware-encoded H.264 MP4 (frames are only emitted when pixels change, so files stay small). Nothing ever leaves your Mac.
+One Swift file. A menu bar app watches for fn+⌃ with a listen-only event tap (Carbon hotkeys can't see the fn key), snapshots every display with ScreenCaptureKit the moment you press it, and shows the frozen frames under borderless full-screen overlays. Selection, resize handles, and annotations are plain AppKit drawing on top. Copy composites the cropped region and your drawings at full Retina resolution and puts a PNG on the clipboard. Record streams just the selected region through ScreenCaptureKit into a hardware-encoded MP4 (frames are only emitted when pixels change, so files stay small). Regions wider or taller than 4096 pixels (a 5K or 6K display) use HEVC, because the H.264 hardware encoder stops there and the software one would take over the whole Mac. The stream delivers every display refresh and the writer keeps one per slot on a fixed grid (every 2nd refresh at 120 Hz, so an even 60 fps); a slot the stream missed takes the frame from the refresh before, instead of leaving a gap. With mic and computer audio, each source is kept lossless while recording and mixed once at Stop, through a limiter so loud music plus voice never clips. Nothing ever leaves your Mac.
 
 Recording needs macOS 15 or newer; screenshots work further back.
 
@@ -118,3 +118,18 @@ window (`context --app Chrome` for the frontmost window of one app): the same
 reading Send to T3 attaches.
 
 Client protocol checks: `python3 -m unittest discover -s tests -v`.
+
+`start` also takes `--quality standard|high` (default: the menu choice), `--capture-fps N`, `--queue-depth 3-8` and
+`--keep-tracks` (keeps the lossless per-source audio next to the MP4). `stop` returns `stats`: frames
+written, frames dropped because the encoder was busy, refreshes skipped by pacing, slots filled with
+the frame before, audio buffers, codec and bitrate.
+
+## Recording benchmark
+
+`tests/bench/bench.sh [--display ID] [--seconds 60]` measures a recording end to end against the running
+app. It covers the display with a test pattern that changes on every refresh (a frame counter barcode, a
+flash each second) and plays white noise with a burst on each flash into BlackHole (`brew install
+blackhole-2ch`, nothing is heard). It records the whole display at full resolution with the camera, the
+BlackHole input as the mic and computer audio, samples CPU, GPU and energy, then reads every frame back:
+missed slots (timing gaps longer than one frame), dropped and duplicated pattern frames, uneven spacing, A/V offset and drift, audio bandwidth against the flat
+noise, clipping, dropouts, and how many refreshes the pattern itself missed (the Mac stuttering).
