@@ -104,6 +104,9 @@ final class OverlayView: NSView {
     private var toolbar: NSView?
     private var toolControl: NSSegmentedControl?
     private var cameraPopup: NSPopUpButton?
+    private var ratioPopup: NSPopUpButton?
+    /// The shape picked in the toolbar; it holds while dragging. Nil: free, with snapping.
+    private(set) var ratioLock: AspectRatio?
 
     private var hoveredHandle: Handle?
     private var handleHover: [Handle: CGFloat] = [:]
@@ -137,6 +140,7 @@ final class OverlayView: NSView {
             NSBezierPath(rect: sel).addClip()
             for a in annotations { drawAnnotation(a) }
             if let d = draft { drawAnnotation(d) }
+            if AspectGuides.isOn { AspectGuides.draw(in: sel) }
             NSGraphicsContext.current?.restoreGraphicsState()
 
             let border = NSBezierPath(rect: sel)
@@ -236,7 +240,11 @@ final class OverlayView: NSView {
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor.white,
         ]
-        let str = NSAttributedString(string: "\(Int(sel.width)) × \(Int(sel.height))", attributes: attrs)
+        // Pixels, what the PNG or the video will be, and the ratio when it is exactly a standard one.
+        let pw = Int((sel.width * backingScale).rounded()), ph = Int((sel.height * backingScale).rounded())
+        var text = "\(pw) × \(ph)"
+        if let ratio = AspectRatio.exact(pixels: pw, ph) { text = "\(ratio.name)   " + text }
+        let str = NSAttributedString(string: text, attributes: attrs)
         let sz = str.size()
         var org = NSPoint(x: sel.minX, y: sel.maxY + 8)
         if org.y + sz.height + 4 > bounds.maxY { org.y = sel.maxY - sz.height - 8 }
@@ -361,16 +369,18 @@ final class OverlayView: NSView {
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift)
+        // ⌘ held: no snapping to standard ratios.
+        let snap = !event.modifierFlags.contains(.command)
         switch dragMode {
         case .creating:
-            selection = Self.rect(from: dragStart, to: p, square: shift)
+            selection = creatingRect(to: p, square: shift, snap: snap)
         case .moving:
             var r = origRect.offsetBy(dx: p.x - dragStart.x, dy: p.y - dragStart.y)
             r.origin.x = max(0, min(r.origin.x, bounds.width - r.width))
             r.origin.y = max(0, min(r.origin.y, bounds.height - r.height))
             selection = r
         case .resizing(let h):
-            selection = resized(origRect, handle: h, dx: p.x - dragStart.x, dy: p.y - dragStart.y)
+            selection = shapedResize(resized(origRect, handle: h, dx: p.x - dragStart.x, dy: p.y - dragStart.y), handle: h, snap: snap)
         case .drawing:
             switch tool {
             case .arrow:
@@ -427,6 +437,89 @@ final class OverlayView: NSView {
             dy = dy < 0 ? -side : side
         }
         return NSRect(x: min(a.x, a.x + dx), y: min(a.y, a.y + dy), width: abs(dx), height: abs(dy))
+    }
+
+    /// A new selection from where the drag started to `p`. Shift makes it square; otherwise a picked
+    /// ratio holds, or a shape close to a standard one snaps to it.
+    func creatingRect(to p: NSPoint, square: Bool, snap: Bool) -> NSRect {
+        let r = Self.rect(from: dragStart, to: p, square: square)
+        if square { return r }
+        return shaped(r, anchor: dragStart, align: NSPoint(x: p.x >= dragStart.x ? 0 : 1, y: p.y >= dragStart.y ? 0 : 1),
+                      byHeight: nil, snap: snap)
+    }
+
+    /// Fits `r` to the picked ratio, or to a standard one it is close to, in exact even pixels. `anchor`
+    /// stays put (`align` says which corner or edge middle of the result it is). By width or height, or
+    /// whichever reaches further when nil. Shrinks if it would leave the screen.
+    private func shaped(_ r: NSRect, anchor: NSPoint, align: NSPoint, byHeight: Bool?, snap: Bool) -> NSRect {
+        let snapTo = snap && min(r.width, r.height) >= 40 ? AspectRatio.near(r.size) : nil
+        guard let ratio = ratioLock ?? snapTo else { return r }
+        let s = backingScale
+        let useHeight = byHeight ?? (r.height * ratio.value > r.width)
+        var k = useHeight ? ratio.units(height: r.height, scale: s) : ratio.units(width: r.width, scale: s)
+        func place(_ k: Int) -> NSRect {
+            let size = ratio.size(units: k, scale: s)
+            return NSRect(x: anchor.x - align.x * size.width, y: anchor.y - align.y * size.height,
+                          width: size.width, height: size.height)
+        }
+        var out = place(k)
+        let room = bounds.insetBy(dx: -0.5, dy: -0.5)
+        while k > 2, !room.contains(out) { k -= 2; out = place(k) }
+        return out
+    }
+
+    private func shapedResize(_ r: NSRect, handle h: Handle, snap: Bool) -> NSRect {
+        let o = origRect
+        let fx: CGFloat? = [.topLeft, .left, .bottomLeft].contains(h) ? o.maxX
+            : [.topRight, .right, .bottomRight].contains(h) ? o.minX : nil
+        let fy: CGFloat? = [.topLeft, .top, .topRight].contains(h) ? o.minY
+            : [.bottomLeft, .bottom, .bottomRight].contains(h) ? o.maxY : nil
+        let anchor = NSPoint(x: fx ?? o.midX, y: fy ?? o.midY)
+        let align = NSPoint(x: fx == nil ? 0.5 : (r.midX >= anchor.x ? 0 : 1),
+                            y: fy == nil ? 0.5 : (r.midY >= anchor.y ? 0 : 1))
+        // An edge sets its own side; a corner whichever side reaches further.
+        let byHeight: Bool? = fx == nil ? true : (fy == nil ? false : nil)
+        return shaped(r, anchor: anchor, align: align, byHeight: byHeight, snap: snap)
+    }
+
+    /// Picks a ratio (nil: free). An existing selection takes that shape around its center, same area.
+    func applyRatio(_ ratio: AspectRatio?) {
+        ratioLock = ratio
+        syncRatioPopup()
+        guard let ratio, let sel = selection, sel.width >= 5, sel.height >= 5 else { return }
+        let s = backingScale
+        var k = ratio.units(width: sqrt(sel.width * sel.height * ratio.value), scale: s)
+        var size = ratio.size(units: k, scale: s)
+        while k > 2, size.width > bounds.width || size.height > bounds.height {
+            k -= 2
+            size = ratio.size(units: k, scale: s)
+        }
+        var r = NSRect(x: sel.midX - size.width / 2, y: sel.midY - size.height / 2, width: size.width, height: size.height)
+        r.origin.x = (max(0, min(r.origin.x, bounds.width - r.width)) * s).rounded(.down) / s
+        r.origin.y = (max(0, min(r.origin.y, bounds.height - r.height)) * s).rounded(.down) / s
+        selection = r
+        updateToolbar()
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+
+    /// Simulates dragging out a new selection, for automation (the same code a mouse drag runs).
+    func dragSelection(from a: NSPoint, to b: NSPoint, snap: Bool) {
+        session?.clearSelections(except: self)
+        annotations.removeAll()
+        dragStart = a
+        selection = creatingRect(to: b, square: false, snap: snap)
+        updateToolbar()
+        needsDisplay = true
+    }
+
+    /// What Record captures: the region in display-local points from the top left (as ScreenCaptureKit
+    /// wants it), the video size in even pixels, and the region in global coordinates.
+    func recordingGeometry() -> (sourceRect: CGRect, pixels: CGSize, global: NSRect)? {
+        guard let sel = selection, sel.width >= 5, sel.height >= 5 else { return nil }
+        return (CGRect(x: sel.minX, y: bounds.height - sel.maxY, width: sel.width, height: sel.height),
+                CGSize(width: evenPixels(sel.width, backingScale), height: evenPixels(sel.height, backingScale)),
+                sel.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY))
     }
 
     /// Snaps the end point to the nearest 45 degree angle, keeping the length.
@@ -578,6 +671,8 @@ final class OverlayView: NSView {
             session?.sendToT3(from: self)
         } else if key == "m" || key == "v" {
             selectTool(.move)
+        } else if key == "g" {
+            toggleGuides()
         } else {
             super.keyDown(with: event)
         }
@@ -590,6 +685,12 @@ final class OverlayView: NSView {
         if let loc = window?.mouseLocationOutsideOfEventStream {
             applyCursor(at: convert(loc, from: nil))
         }
+    }
+
+    func toggleGuides() {
+        AspectGuides.isOn.toggle()
+        syncRatioPopup()
+        needsDisplay = true
     }
 
     func undoAnnotation() {
@@ -645,8 +746,9 @@ final class OverlayView: NSView {
                                                name: CameraBubble.closedNotification, object: nil)
         let recordGroup = NSStackView(views: [recordButton, micPopup, systemPopup, cameraPopup])
         recordGroup.spacing = 4
+        let ratioPopup = buildRatioPopup()
 
-        let stack = NSStackView(views: [control, undoButton, recordGroup, t3Button, copyButton, saveButton, cancelButton])
+        let stack = NSStackView(views: [control, undoButton, ratioPopup, recordGroup, t3Button, copyButton, saveButton, cancelButton])
         stack.orientation = .horizontal
         stack.spacing = 8
         let fit = stack.fittingSize
@@ -684,6 +786,51 @@ final class OverlayView: NSView {
         } else if !RecordingCamera.denied, let device = RecordingCamera.saved {
             CameraBubble.shared.show(device: device, in: global)
         }
+    }
+
+    private func buildRatioPopup() -> NSPopUpButton {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.target = self
+        popup.action = #selector(ratioChanged(_:))
+        (popup.cell as? NSPopUpButtonCell)?.altersStateOfSelectedItem = false
+        popup.toolTip = "Shape of the selection. Dragging snaps to 16:9, 9:16, 1:1 and 4:5 (hold ⌘ to drag freely)."
+        let menu = popup.menu!
+        let free = NSMenuItem(title: "Free", action: nil, keyEquivalent: "")
+        free.image = RecordingAudio.symbol("aspectratio")
+        free.representedObject = "free"
+        menu.addItem(free)
+        for r in AspectRatio.standard {
+            let item = NSMenuItem(title: r.name, action: nil, keyEquivalent: "")
+            item.representedObject = r.name
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let guides = NSMenuItem(title: "Guides (G)", action: nil, keyEquivalent: "")
+        guides.representedObject = "guides"
+        menu.addItem(guides)
+        ratioPopup = popup
+        syncRatioPopup()
+        return popup
+    }
+
+    private func syncRatioPopup() {
+        guard let popup = ratioPopup, let menu = popup.menu else { return }
+        let current = ratioLock?.name ?? "free"
+        for item in menu.items {
+            let id = item.representedObject as? String
+            item.state = id == "guides" ? (AspectGuides.isOn ? .on : .off) : (id == current ? .on : .off)
+        }
+        popup.selectItem(at: menu.items.firstIndex { ($0.representedObject as? String) == current } ?? 0)
+    }
+
+    @objc private func ratioChanged(_ sender: NSPopUpButton) {
+        defer { window?.makeFirstResponder(self) }
+        let id = sender.selectedItem?.representedObject as? String
+        if id == "guides" {
+            toggleGuides()
+            return
+        }
+        applyRatio(id.flatMap { AspectRatio(name: $0) })
     }
 
     @objc private func toolChanged(_ sender: NSSegmentedControl) {
@@ -1549,6 +1696,8 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
     private let sourceRect: CGRect  // display-local points, origin top-left
     private let pixelSize: CGSize
     private let borderWindow: NSWindow
+    /// Thirds and Shorts zones over the region while it records; left out of the video like the border.
+    private var guidesWindow: NSWindow?
     private let fileURL: URL
     private var stream: SCStream?
     private var writer: RecordingWriter?
@@ -1576,7 +1725,8 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
          "path": fileURL.path, "elapsed": startedAt.map { Date().timeIntervalSince($0) } ?? 0,
          "markers": markers, "microphone": audio.mic?.localizedName ?? NSNull(), "systemAudio": audio.system,
          "camera": cameraShown ? (camera?.localizedName ?? NSNull()) : NSNull(),
-         "quality": quality.rawValue, "micMode": Self.micMode]
+         "quality": quality.rawValue, "micMode": Self.micMode, "spotlight": CameraBubble.shared.spotlit,
+         "guides": guidesWindow != nil]
     }
 
     /// The Mic Mode macOS applies (Control Center). Voice Isolation strips music and sounds muffled.
@@ -1598,12 +1748,13 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
                       pixelSize: CGSize, globalRegion: NSRect, output: URL? = nil,
                       audio: AudioChoice = .none, camera: AVCaptureDevice? = nil,
                       quality: RecordingQuality = .saved, options: RecordingOptions = .init(),
-                      controlReply: (([String: Any]) -> Void)? = nil) {
+                      guides: Bool = false, controlReply: (([String: Any]) -> Void)? = nil) {
         guard current == nil else { return }
         let session = RecordingSession(displayID: displayID, sourceRect: sourceRect,
                                        pixelSize: pixelSize, globalRegion: globalRegion, output: output,
                                        audio: audio, camera: camera, quality: quality, options: options,
                                        controlReply: controlReply)
+        if guides { session.guidesWindow = RecordingGuidesView.window(over: globalRegion) }
         current = session
         session.start()
     }
@@ -1644,7 +1795,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         borderWindow.contentView = RecordingBorderView()
         super.init()
         if !automated {
-            hud = RecordingHUD(region: globalRegion, audio: audio) { [weak self] in self?.stop() }
+            hud = RecordingHUD(region: globalRegion, audio: audio, camera: camera != nil) { [weak self] in self?.stop() }
         }
     }
 
@@ -1763,6 +1914,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         controlReply?(["ok": true, "state": "recording", "path": fileURL.path])
         controlReply = nil
         borderWindow.orderFrontRegardless()
+        guidesWindow?.orderFrontRegardless()
         hud?.show()
         AppDelegate.shared?.setRecording(true)
     }
@@ -1786,6 +1938,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         stopping = true
         stoppedAt = Date()
         borderWindow.orderOut(nil)
+        guidesWindow?.orderOut(nil)
         hud?.showSaving()
         AppDelegate.shared?.setRecording(false)
         stream?.stopCapture { error in
@@ -1812,6 +1965,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         guard !finalized else { return }
         finalized = true
         borderWindow.orderOut(nil)
+        guidesWindow?.orderOut(nil)
         hud?.close()
         CameraBubble.shared.hide()
         AppDelegate.shared?.setRecording(false)
@@ -1852,6 +2006,7 @@ final class RecordingSession: NSObject, SCStreamDelegate, SCStreamOutput {
         finalized = true
         stream?.stopCapture { _ in }
         borderWindow.orderOut(nil)
+        guidesWindow?.orderOut(nil)
         hud?.close()
         CameraBubble.shared.hide()
         AppDelegate.shared?.setRecording(false)
@@ -2071,23 +2226,12 @@ final class CaptureSession {
             alert.runModal()
             return
         }
-        guard let sel = view.selection, sel.width >= 5, sel.height >= 5 else { return }
-        let scale = view.backingScale
-        // SCStream wants the region in display-local points with a top-left origin.
-        let sourceRect = CGRect(x: sel.minX, y: view.bounds.height - sel.maxY,
-                                width: sel.width, height: sel.height)
-        // H.264 needs even pixel dimensions.
-        let pw = max(2, Int(sel.width * scale) & ~1)
-        let ph = max(2, Int(sel.height * scale) & ~1)
-        let globalRegion = NSRect(x: view.screenFrame.origin.x + sel.minX,
-                                  y: view.screenFrame.origin.y + sel.minY,
-                                  width: sel.width, height: sel.height)
+        guard let g = view.recordingGeometry() else { return }
         let displayID = view.displayID
         dismiss(keepCamera: true)
-        RecordingSession.begin(displayID: displayID, sourceRect: sourceRect,
-                               pixelSize: CGSize(width: pw, height: ph),
-                               globalRegion: globalRegion, audio: RecordingAudio.saved,
-                               camera: RecordingCamera.saved)
+        RecordingSession.begin(displayID: displayID, sourceRect: g.sourceRect, pixelSize: g.pixels,
+                               globalRegion: g.global, audio: RecordingAudio.saved,
+                               camera: RecordingCamera.saved, guides: AspectGuides.isOn)
     }
 
     func saveAndFinish(from view: OverlayView) {
@@ -2243,6 +2387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var captureMenuItem: NSMenuItem?
     private var keepHistoryMenuItem: NSMenuItem?
     private var highQualityMenuItem: NSMenuItem?
+    private var spotlightMenuItem: NSMenuItem?
     private var quickChatCaptureItems: [NSMenuItem] = []
 
     @objc private func setQuickChatCapture(_ sender: NSMenuItem) {
@@ -2288,6 +2433,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         qualityItem.toolTip = "HEVC at about three times the bitrate, for music and motion. Larger files."
         menu.addItem(qualityItem)
         highQualityMenuItem = qualityItem
+        let spotlightItem = NSMenuItem(title: "", action: #selector(editSpotlightShortcut), keyEquivalent: "")
+        spotlightItem.target = self
+        spotlightItem.toolTip = "While the camera bubble shows, this key grows it to presenter size and back."
+        menu.addItem(spotlightItem)
+        spotlightMenuItem = spotlightItem
         menu.addItem(.separator())
         let both = NSMenuItem(title: "Both ⌘ to T3", action: nil, keyEquivalent: "")
         both.isEnabled = false
@@ -2334,6 +2484,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func toggleQuality() {
         RecordingQuality.saved = RecordingQuality.saved == .high ? .standard : .high
+    }
+
+    @objc func editSpotlightShortcut() {
+        SpotlightShortcut.edit()
     }
 
     @objc func toggleHistory() {
@@ -2394,6 +2548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureMenuItem?.title = isRecording ? "Stop Recording (fn+⌃)" : "Capture Area (fn+⌃)"
         keepHistoryMenuItem?.state = HistoryStore.shared.isEnabled ? .on : .off
         highQualityMenuItem?.state = RecordingQuality.saved == .high ? .on : .off
+        spotlightMenuItem?.title = "Camera Spotlight (\(SpotlightShortcut.combo.display))…"
         for mi in quickChatCaptureItems {
             mi.state = mi.representedObject as? String == QuickChat.captureMode.rawValue ? .on : .off
         }

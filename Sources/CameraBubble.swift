@@ -68,10 +68,16 @@ enum RecordingCamera {
 /// A round live camera bubble. The picture is a QuickShot window that a recording lets through on
 /// purpose, so what you see is exactly what lands in the video. Its hover controls (close, resize)
 /// sit in a second window that recordings leave out, so they never show in the video.
+///
+/// The picture window spans the whole area (the selection or the recorded region) and the bubble is a
+/// layer inside it, so moving it, resizing it and the spotlight animation are Core Animation work only:
+/// no window is resized while a recording runs.
 final class CameraBubble: NSObject {
     static let shared = CameraBubble()
     /// Posted when the user closes the bubble with its × (the camera choice is then off).
     static let closedNotification = Notification.Name("QuickShotCameraBubbleClosed")
+    /// Posted when the spotlight turns on or off.
+    static let spotlightNotification = Notification.Name("QuickShotCameraSpotlight")
 
     private static let xKey = "cameraBubbleX", yKey = "cameraBubbleY", sizeKey = "cameraBubbleSize"
     static let minSize: CGFloat = 80, maxSize: CGFloat = 480, defaultSize: CGFloat = 180, margin: CGFloat = 24
@@ -90,6 +96,10 @@ final class CameraBubble: NSObject {
     private var generation = 0
     private var ready = false
     private var waiters: [(Bool) -> Void] = []
+    /// The small bubble, global. Kept while the spotlight is on so it grows back to the same place.
+    private var bubbleRect: NSRect = .zero
+    /// The bubble is grown to presenter size.
+    private(set) var spotlit = false
 
     var isShowing: Bool { panel?.isVisible == true }
     /// Only valid while showing. The recording lets this window through its filter.
@@ -100,7 +110,7 @@ final class CameraBubble: NSObject {
     /// Whether a global point is over the bubble or its controls, so the selection overlay leaves
     /// the pointer to the bubble there.
     func owns(_ global: NSPoint) -> Bool {
-        guard isShowing, let c = controls else { return false }
+        guard isShowing, let c = controls, c.isVisible else { return false }
         return c.frame.contains(global) && controlsView?.hitPart(c.convertPoint(fromScreen: global)) != nil
     }
 
@@ -113,7 +123,8 @@ final class CameraBubble: NSObject {
         if panel == nil { buildPanels() }
         place()
         panel?.orderFrontRegardless()
-        controls?.orderFrontRegardless()
+        if !spotlit { controls?.orderFrontRegardless() }
+        SpotlightShortcut.register()
         if self.device?.uniqueID == device.uniqueID, session != nil {
             if let completion { ready ? completion(true) : waiters.append(completion) }
             return
@@ -150,9 +161,70 @@ final class CameraBubble: NSObject {
     func hide() {
         generation += 1
         stopCamera()
+        SpotlightShortcut.unregister()
         controlsView?.hovered = nil
         panel?.orderOut(nil)
         controls?.orderOut(nil)
+        if spotlit {
+            spotlit = false
+            layoutPicture(animated: false)
+            NotificationCenter.default.post(name: Self.spotlightNotification, object: nil)
+        }
+    }
+
+    // MARK: Spotlight
+
+    /// Grows the bubble to presenter size (or back), animated, so a recording shows you big while you
+    /// talk and then hands the frame back to the screen. Returns the new state.
+    @discardableResult
+    func setSpotlight(_ on: Bool, animated: Bool = true) -> Bool {
+        guard isShowing, on != spotlit else { return spotlit }
+        spotlit = on
+        if on {
+            controlsView?.hovered = nil
+            controls?.orderOut(nil)
+        }
+        layoutPicture(animated: animated) { [weak self] in
+            // The hover controls come back once the bubble is small again.
+            guard let self, !self.spotlit, self.isShowing else { return }
+            self.controls?.orderFrontRegardless()
+        }
+        NotificationCenter.default.post(name: Self.spotlightNotification, object: nil)
+        return spotlit
+    }
+
+    @discardableResult
+    func toggleSpotlight() -> Bool { setSpotlight(!spotlit) }
+
+    /// Where the bubble grows to: about 70% of the area, shaped between square and the camera's own
+    /// shape, toward the side the bubble sits on (centered when the bubble is).
+    var presenterRect: NSRect {
+        guard area.width > 0, area.height > 0 else { return bubbleRect }
+        let shape = max(1, min(area.width / area.height, cameraAspect))
+        let portrait = area.width < area.height
+        let box = NSSize(width: area.width * (portrait ? 0.88 : 0.7), height: area.height * (portrait ? 0.6 : 0.7))
+        var w = box.width, h = w / shape
+        if h > box.height { h = box.height; w = h * shape }
+        let fx = max(0, min(1, (bubbleRect.midX - area.minX) / area.width))
+        let fy = max(0, min(1, (bubbleRect.midY - area.minY) / area.height))
+        let mx = min(Self.margin, (area.width - w) / 2), my = min(Self.margin, (area.height - h) / 2)
+        let x = max(area.minX + mx, min(area.minX + (area.width - w) * fx, area.maxX - mx - w))
+        let y = max(area.minY + my, min(area.minY + (area.height - h) * fy, area.maxY - my - h))
+        return NSRect(x: x, y: y, width: w, height: h)
+    }
+
+    private var cameraAspect: CGFloat {
+        guard let device else { return 16 / 9 }
+        let d = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        return d.width > 0 && d.height > 0 ? CGFloat(d.width) / CGFloat(d.height) : 16 / 9
+    }
+
+    /// Puts the picture where the state says, in the area window's own coordinates.
+    private func layoutPicture(animated: Bool, completion: (() -> Void)? = nil) {
+        let o = area.origin
+        view?.apply(bubble: bubbleRect.offsetBy(dx: -o.x, dy: -o.y),
+                    presenter: presenterRect.offsetBy(dx: -o.x, dy: -o.y),
+                    spotlit: spotlit, animated: animated, completion: completion)
     }
 
     /// The × on the bubble: off now and for later recordings, until a camera is picked again.
@@ -179,7 +251,9 @@ final class CameraBubble: NSObject {
         do {
             let input = try AVCaptureDeviceInput(device: device)
             session.beginConfiguration()
-            if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
+            // Sharp enough for the spotlight, where the picture fills most of the frame.
+            if session.canSetSessionPreset(.hd1920x1080) { session.sessionPreset = .hd1920x1080 }
+            else if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
             guard session.canAddInput(input) else { throw ControlError("The camera is busy") }
             session.addInput(input)
             session.commitConfiguration()
@@ -242,11 +316,13 @@ final class CameraBubble: NSObject {
         setFrame(clamped(NSRect(x: center.x - d / 2, y: center.y - d / 2, width: d, height: d)))
     }
 
-    var frame: NSRect { panel?.frame ?? .zero }
+    /// The small bubble, global coordinates.
+    var frame: NSRect { bubbleRect }
 
     private func setFrame(_ r: NSRect) {
-        panel?.setFrame(r, display: true)
-        view?.updateShape()
+        bubbleRect = r
+        if let panel, panel.frame != area { panel.setFrame(area, display: false) }
+        layoutPicture(animated: false)
         controls?.setFrame(r.insetBy(dx: -Self.controlsPad, dy: -Self.controlsPad), display: true)
         controlsView?.needsDisplay = true
     }
@@ -315,29 +391,33 @@ final class CameraBubble: NSObject {
     fileprivate var isDenied: Bool { view?.state == .denied }
 }
 
-/// The picture: camera preview clipped to a circle, or a short message when there is none.
+/// The picture: a layer the size of the bubble that clips the camera preview to its outline, inside a
+/// clear view spanning the area. Small it is a circle; in the spotlight a rounded rectangle.
 final class CameraBubbleView: NSView {
     enum State { case starting, live, denied, failed }
 
     var state: State = .starting { didSet { updateState() } }
+    private let shape = CALayer()
     private let preview = AVCaptureVideoPreviewLayer()
     private let label = NSTextField(wrappingLabelWithString: "")
+    private var bubble: NSRect = .zero
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 1).cgColor
-        layer?.masksToBounds = true
-        layer?.borderColor = NSColor(white: 1, alpha: 0.85).cgColor
-        layer?.borderWidth = 2
+        layerContentsRedrawPolicy = .never
+        shape.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 1).cgColor
+        shape.masksToBounds = true
+        shape.borderColor = NSColor(white: 1, alpha: 0.85).cgColor
+        shape.borderWidth = 2
         preview.videoGravity = .resizeAspectFill
-        layer?.addSublayer(preview)
+        shape.addSublayer(preview)
+        layer?.addSublayer(shape)
         label.alignment = .center
         label.textColor = .white
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.isSelectable = false
         addSubview(label)
-        updateShape()
         updateState()
     }
 
@@ -354,20 +434,68 @@ final class CameraBubbleView: NSView {
 
     func detach() { preview.session = nil }
 
-    func updateShape() {
+    /// The preview keeps the presenter's size and is scaled down to cover the bubble, so growing is a
+    /// scale the render server animates (the camera picture is never re-laid out mid-animation). For any
+    /// presenter between square and the camera's shape, the small circle shows the same crop as before.
+    func apply(bubble b: NSRect, presenter p: NSRect, spotlit: Bool, animated: Bool, completion: (() -> Void)?) {
+        bubble = b
+        let target = spotlit ? p : b
+        let radius = spotlit ? min(p.width, p.height) * 0.06 : b.width / 2
+        let ref = NSSize(width: max(1, p.width), height: max(1, p.height))
+        let scale = max(target.width / ref.width, target.height / ref.height)
+
+        let shapeNow = animated ? (shape.presentation() ?? shape) : shape
+        let previewNow = animated ? (preview.presentation() ?? preview) : preview
+        let from: [(CALayer, String, Any)] = [
+            (shape, "bounds", NSValue(rect: shapeNow.bounds)),
+            (shape, "position", NSValue(point: shapeNow.position)),
+            (shape, "cornerRadius", NSNumber(value: Double(shapeNow.cornerRadius))),
+            (preview, "position", NSValue(point: previewNow.position)),
+            (preview, "transform", NSValue(caTransform3D: previewNow.transform)),
+        ]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.cornerRadius = bounds.width / 2
-        preview.frame = bounds
+        CATransaction.setCompletionBlock(completion)
+        shape.bounds = CGRect(origin: .zero, size: target.size)
+        shape.position = CGPoint(x: target.midX, y: target.midY)
+        shape.cornerRadius = radius
+        preview.bounds = CGRect(origin: .zero, size: ref)
+        preview.position = CGPoint(x: target.width / 2, y: target.height / 2)
+        preview.transform = CATransform3DMakeScale(scale, scale, 1)
+        if animated {
+            for (layer, key, value) in from {
+                let a = Self.motion(key)
+                a.fromValue = value
+                a.toValue = layer.value(forKeyPath: key)
+                layer.add(a, forKey: key)
+            }
+        } else {
+            for (layer, key, _) in from { layer.removeAnimation(forKey: key) }
+        }
         CATransaction.commit()
-        let inset = bounds.width * 0.16
-        let h = min(bounds.height - inset * 2, 64)
-        label.frame = NSRect(x: inset, y: (bounds.height - h) / 2, width: bounds.width - inset * 2, height: h)
+        updateLabel()
     }
 
-    override func layout() {
-        super.layout()
-        updateShape()
+    /// A critically damped spring: quick off the mark, settles without overshoot (an overshoot would
+    /// open a gap between the picture and the edge).
+    private static func motion(_ key: String) -> CABasicAnimation {
+        if #available(macOS 14.0, *) {
+            let s = CASpringAnimation(perceptualDuration: 0.36, bounce: 0)
+            s.keyPath = key
+            s.duration = s.settlingDuration
+            return s
+        }
+        let a = CABasicAnimation(keyPath: key)
+        a.duration = 0.36
+        a.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+        return a
+    }
+
+    private func updateLabel() {
+        let inset = bubble.width * 0.16
+        let h = min(bubble.height - inset * 2, 64)
+        label.frame = NSRect(x: bubble.minX + inset, y: bubble.minY + (bubble.height - h) / 2,
+                             width: max(0, bubble.width - inset * 2), height: max(0, h))
     }
 
     private func updateState() {

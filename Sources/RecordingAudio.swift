@@ -145,8 +145,9 @@ final class RecordingHUD: NSObject {
     private let panel: NSPanel
     private var meters: [SCStreamOutputType: LevelMeter] = [:]
     private let onStop: () -> Void
+    private var spotlightButton: NSButton?
 
-    init(region: NSRect, audio: AudioChoice, onStop: @escaping () -> Void) {
+    init(region: NSRect, audio: AudioChoice, camera: Bool = false, onStop: @escaping () -> Void) {
         self.onStop = onStop
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
@@ -172,6 +173,17 @@ final class RecordingHUD: NSObject {
             let pair = NSStackView(views: [icon, label])
             pair.spacing = 5
             views.append(pair)
+        }
+        if camera {
+            // Grows the camera to presenter size and back, same as the shortcut.
+            let b = NSButton(image: RecordingAudio.symbol("person.crop.rectangle")!, target: self, action: #selector(spotlightPressed))
+            b.isBordered = false
+            b.contentTintColor = .white
+            b.toolTip = "Spotlight camera (\(SpotlightShortcut.combo.display))"
+            spotlightButton = b
+            views.append(b)
+            NotificationCenter.default.addObserver(self, selector: #selector(spotlightChanged),
+                                                   name: CameraBubble.spotlightNotification, object: nil)
         }
         let stop = NSButton(title: "Stop", target: self, action: #selector(stopPressed))
         stop.image = RecordingAudio.symbol("stop.fill")
@@ -240,4 +252,8 @@ final class RecordingHUD: NSObject {
     }
 
     @objc private func stopPressed() { onStop() }
+    @objc private func spotlightPressed() { CameraBubble.shared.toggleSpotlight() }
+    @objc private func spotlightChanged() {
+        spotlightButton?.contentTintColor = CameraBubble.shared.spotlit ? .controlAccentColor : .white
+    }
 }

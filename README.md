@@ -32,6 +32,8 @@ Prefer building from source? `git clone https://github.com/dertuman/quickshot &&
 - **History** keeps your last 100 captures (screenshots and recordings). Open **History…** from the menu bar icon, click any shot to preview it, and hit **Copy** (or ⏎, or double-click) to put it back on your clipboard, ready to paste anywhere. Toggle **Keep History** in the menu to turn it off; nothing is stored while it's off.
 - **Record** (or R) records the selected region instead: a thin red border marks it, the menu bar icon becomes a red stop button, and fn+⌃ (or clicking it) stops. The MP4 lands on your Desktop with the file already on your clipboard, ready to paste into Slack or wherever. 60 fps, H.264, tiny files. Recording music or anything with motion? Turn on **High Quality Recording** in the menu bar menu: HEVC at about three times the bitrate. Sound is always 48 kHz AAC at 320 kbps, full band, encoded once.
 - **Audio** sits next to Record: pick a microphone and turn computer audio on or off. Both are remembered and mixed into one track. The camera picker puts you in a round bubble over the selection: drag it to move, drag its edge to resize. It is recorded into the video, and its position, size and camera are remembered. While recording, a small bar under the region shows a live level for each source and a Stop button (QuickShot's own windows never appear in the video).
+- **Camera spotlight**: while the bubble shows, **⌃⌥⌘C** (or the person button in the recording bar) grows it into a large rounded picture over about 70% of the region, and pressing it again shrinks it back. The change is animated and recorded. Change the key in the menu bar menu under **Camera Spotlight…**; it is only taken while the bubble shows.
+- **Ratios**: the ratio menu in the toolbar holds the selection at 16:9, 9:16, 1:1 or 4:5, and a free drag snaps to one when it comes close (hold ⌘ to drag freely). Snapped sizes are exact in pixels, and the label shows the ratio and the pixel size. **Guides** (`G`) draws thirds lines and, at 9:16, the parts Shorts and Reels cover with their own buttons. Guides stay on screen while recording but never appear in the video.
 
 Keyboard while the overlay is up:
 
@@ -43,8 +45,10 @@ Keyboard while the overlay is up:
 | `R` | Record the selection as MP4 |
 | `T` | Send to T3 Code as a new thread (optional prompt; T3 stays in the background) |
 | `M` or `V` | Move tool (drag inside to reposition the selection) |
+| `G` | Thirds and Shorts guides on or off |
 | Arrow keys | Nudge the selection 1pt (`Shift`: 10pt, `Option`: resize) |
 | `Shift` while dragging | Square selection or box, arrow and line snap to 45° |
+| `⌘` while dragging | Do not snap the selection to a ratio |
 | Click (no drag) | Select the window under the pointer |
 | Double-click inside | Copy and close |
 | `⌘Z` | Undo last drawing |
@@ -87,6 +91,9 @@ bin/quickshotctl mark 'clicked Run tests'
 bin/quickshotctl stop
 bin/quickshotctl overlay open --rect 300 200 700 450 --line 40 40 600 380 --png /tmp/shot.png
 bin/quickshotctl overlay close
+bin/quickshotctl overlay open --display 1 --rect 40 40 900 500 --drag --guides on --overlay-png /tmp/overlay.png
+bin/quickshotctl overlay open --display 1 --rect 300 100 600 900 --ratio 9:16
+bin/quickshotctl spotlight toggle
 ```
 
 Choose the actual window ID from `sources`; IDs change between sessions.
@@ -117,10 +124,15 @@ maximum 300). `sources` lists available display and window metadata.
 window (`context --app Chrome` for the frontmost window of one app): the same
 reading Send to T3 attaches.
 
+`overlay open` also takes `--ratio 16:9|9:16|1:1|4:5`, `--drag` (makes `--rect` as a mouse drag would, so it snaps; `--no-snap`
+to skip it), `--guides on|off` and `--overlay-png` (the overlay itself as drawn, guides included), and reports the
+ratio and the pixel size a recording of the selection would have. `spotlight on|off|toggle|status` drives the camera
+spotlight while the bubble shows and reports the bubble and presenter frames and whether the shortcut is live.
+
 Client protocol checks: `python3 -m unittest discover -s tests -v`.
 
 `start` also takes `--quality standard|high` (default: the menu choice), `--capture-fps N`, `--queue-depth 3-8` and
-`--keep-tracks` (keeps the lossless per-source audio next to the MP4). `stop` returns `stats`: frames
+`--guides` (shows the guides over the region, not in the video), `--keep-tracks` (keeps the lossless per-source audio next to the MP4). `stop` returns `stats`: frames
 written, frames dropped because the encoder was busy, refreshes skipped by pacing, slots filled with
 the frame before, audio buffers, codec and bitrate.
 

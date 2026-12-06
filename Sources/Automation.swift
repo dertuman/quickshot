@@ -57,6 +57,10 @@ final class AutomationControl {
             try overlay(r, reply: reply)
             return
         }
+        if r["command"] as? String == "spotlight" {
+            reply(spotlight(r))
+            return
+        }
         guard #available(macOS 15.0, *) else { throw ControlError("Recording requires macOS 15 or newer") }
         switch r["command"] as? String {
         case "status":
@@ -148,9 +152,10 @@ final class AutomationControl {
         let global = CGRect(x: screen.frame.minX + region.minX, y: screen.frame.maxY - region.maxY,
                             width: region.width, height: region.height)
         RecordingSession.begin(displayID: display.displayID, sourceRect: region,
-            pixelSize: CGSize(width: max(2, Int(region.width * scale) & ~1), height: max(2, Int(region.height * scale) & ~1)),
+            pixelSize: CGSize(width: evenPixels(region.width, scale), height: evenPixels(region.height, scale)),
             globalRegion: global, output: output, audio: try Self.audio(r), camera: try Self.camera(r),
-            quality: try Self.quality(r), options: Self.options(r), controlReply: reply)
+            quality: try Self.quality(r), options: Self.options(r), guides: r["guides"] as? Bool ?? false,
+            controlReply: reply)
     }
 
     /// Automatic recordings are silent unless the request asks for audio, so the user's mic never turns on by surprise.
@@ -214,18 +219,48 @@ extension AutomationControl {
                 return
             }
             let h = view.bounds.height
-            let sel = NSRect(x: v[0], y: h - v[1] - v[3], width: v[2], height: v[3]).intersection(view.bounds)
-            view.selection = sel
+            var sel = NSRect(x: v[0], y: h - v[1] - v[3], width: v[2], height: v[3]).intersection(view.bounds)
+            if let g = r["guides"] as? Bool { AspectGuides.isOn = g }
+            if r["drag"] as? Bool == true {
+                // The rect as a mouse drag from its top-left corner to its bottom-right one: snapping applies.
+                view.dragSelection(from: NSPoint(x: sel.minX, y: sel.maxY), to: NSPoint(x: sel.maxX, y: sel.minY),
+                                   snap: r["snap"] as? Bool ?? true)
+            } else {
+                view.selection = sel
+            }
+            if let name = r["ratio"] as? String {
+                guard name == "free" || AspectRatio(name: name) != nil else {
+                    CaptureSession.current?.dismiss()
+                    return reply(["ok": false, "error": "Ratio is free, 16:9, 9:16, 1:1 or 4:5"])
+                }
+                view.applyRatio(AspectRatio(name: name))
+            }
+            sel = view.selection ?? sel
             if let l = r["line"] as? [Double], l.count == 4 {
                 view.annotations.append(.line(from: NSPoint(x: sel.minX + l[0], y: sel.maxY - l[1]),
                                               to: NSPoint(x: sel.minX + l[2], y: sel.maxY - l[3])))
             }
             view.updateToolbar()
             view.needsDisplay = true
-            var result: [String: Any] = ["ok": true, "selection": [sel.minX, h - sel.maxY, sel.width, sel.height]]
+            var result: [String: Any] = ["ok": true, "selection": [sel.minX, h - sel.maxY, sel.width, sel.height],
+                                         "display": view.displayID, "guides": AspectGuides.isOn,
+                                         "ratio": view.ratioLock?.name ?? "free"]
+            if let g = view.recordingGeometry() {
+                // What Record would capture; pass to `start --display --rect` to record exactly this.
+                result["record"] = ["rect": [g.sourceRect.minX, g.sourceRect.minY, g.sourceRect.width, g.sourceRect.height],
+                                    "pixels": [Int(g.pixels.width), Int(g.pixels.height)]]
+            }
             if let path = r["png"] as? String, path.hasPrefix("/") {
                 if let png = view.renderComposite()?.representation(using: .png, properties: [:]),
                    (try? png.write(to: URL(fileURLWithPath: path))) != nil { result["png"] = path }
+            }
+            if let path = r["overlayPng"] as? String, path.hasPrefix("/") {
+                // The overlay as the user sees it (dimming, label, guides, toolbar), without the camera window.
+                if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]),
+                       (try? png.write(to: URL(fileURLWithPath: path))) != nil { result["overlayPng"] = path }
+                }
             }
             let wantsCamera = !RecordingCamera.denied && RecordingCamera.saved != nil
             result["camera"] = RecordingCamera.saved?.localizedName ?? NSNull()
@@ -247,6 +282,27 @@ extension AutomationControl {
             live(60)
         }
         ready()
+    }
+}
+
+extension AutomationControl {
+    /// Same as the spotlight key: grows the camera bubble to presenter size or back.
+    func spotlight(_ r: [String: Any]) -> [String: Any] {
+        let bubble = CameraBubble.shared
+        switch r["action"] as? String {
+        case "on": bubble.setSpotlight(true)
+        case "off": bubble.setSpotlight(false)
+        case "toggle": bubble.toggleSpotlight()
+        default: break
+        }
+        func rect(_ g: NSRect) -> [Double] {
+            // Top-left points on the main display, like every other rect here.
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            return [g.minX, top - g.maxY, g.width, g.height].map { Double($0) }
+        }
+        return ["ok": true, "showing": bubble.isShowing, "spotlight": bubble.spotlit,
+                "bubble": rect(bubble.frame), "presenter": rect(bubble.presenterRect),
+                "shortcut": SpotlightShortcut.combo.display, "shortcutActive": SpotlightShortcut.isRegistered]
     }
 }
 
