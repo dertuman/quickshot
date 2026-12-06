@@ -1,9 +1,10 @@
 import Cocoa
 import Carbon.HIToolbox
 
-/// The global key that grows the camera bubble to presenter size and back. It is only registered while
-/// the bubble is showing (placing it, or recording), so it never takes the key from other apps otherwise.
-/// Default ⌃⌥⌘C: C for camera, one hand, and not used by macOS or common apps.
+/// The global key that grows the camera bubble to presenter size and back. It is only live while the
+/// bubble is showing (placing it, or recording), so it never takes the key from other apps otherwise.
+/// Default: tap right ⌥ on its own, one finger. A right-side modifier tapped alone does nothing in macOS
+/// or common apps, and ⌥ with another key (accents, shortcuts) cancels it. A chord like ⌃⌥⌘C also works.
 enum SpotlightShortcut {
     struct Combo: Equatable {
         var keyCode: UInt32
@@ -13,16 +14,22 @@ enum SpotlightShortcut {
 
         var display: String {
             var s = ""
+            if let side = Self.sides[Int(keyCode)], modifiers == 0 { return "Right " + side }
             if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
             if modifiers & UInt32(optionKey) != 0 { s += "⌥" }
             if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
             if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
             return s + key
         }
+
+        /// A right-side modifier tapped alone, seen by the app's event tap instead of a Carbon hotkey.
+        var isSideTap: Bool { modifiers == 0 && Self.sides[Int(keyCode)] != nil }
+
+        static let sides: [Int: String] = [kVK_RightOption: "⌥", kVK_RightCommand: "⌘",
+                                           kVK_RightControl: "⌃", kVK_RightShift: "⇧"]
     }
 
-    static let defaultCombo = Combo(keyCode: UInt32(kVK_ANSI_C),
-                                    modifiers: UInt32(controlKey | optionKey | cmdKey), key: "C")
+    static let defaultCombo = Combo(keyCode: UInt32(kVK_RightOption), modifiers: 0, key: "⌥")
     private static let codeKey = "cameraSpotlightKeyCode", modsKey = "cameraSpotlightModifiers", nameKey = "cameraSpotlightKeyName"
 
     static var combo: Combo {
@@ -40,17 +47,25 @@ enum SpotlightShortcut {
                 d.set(Int(newValue.modifiers), forKey: modsKey)
                 d.set(newValue.key, forKey: nameKey)
             }
-            if ref != nil { unregister(); register() }
+            if isRegistered { unregister(); register() }
         }
     }
 
     private static var ref: EventHotKeyRef?
     private static var handler: EventHandlerRef?
+    private static var sideTapArmed = false
     /// True while the key is live (the bubble is showing and nothing else holds the combo).
-    static var isRegistered: Bool { ref != nil }
+    static var isRegistered: Bool { ref != nil || sideTapArmed }
+
+    /// From the app's event tap: a right-side modifier was pressed and let go with nothing else.
+    static func sideTapped(keyCode: Int) {
+        guard sideTapArmed, Int(combo.keyCode) == keyCode, CameraBubble.shared.isShowing else { return }
+        CameraBubble.shared.toggleSpotlight()
+    }
 
     static func register() {
-        guard ref == nil else { return }
+        guard ref == nil, !sideTapArmed else { return }
+        if combo.isSideTap { sideTapArmed = true; return }
         if handler == nil {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
@@ -67,6 +82,7 @@ enum SpotlightShortcut {
     }
 
     static func unregister() {
+        sideTapArmed = false
         guard let r = ref else { return }
         UnregisterEventHotKey(r)
         ref = nil
@@ -79,7 +95,7 @@ enum SpotlightShortcut {
         var picked = combo
         let alert = NSAlert()
         alert.messageText = "Camera spotlight shortcut"
-        alert.informativeText = "Press the keys to use. They work while the camera bubble shows."
+        alert.informativeText = "Tap one right-side key (⌥, ⌘, ⌃ or ⇧) on its own, or press a combination. It works while the camera bubble shows."
         let field = NSTextField(labelWithString: picked.display)
         field.font = .systemFont(ofSize: 22, weight: .medium)
         field.alignment = .center
@@ -88,7 +104,7 @@ enum SpotlightShortcut {
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Default")
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             guard let c = Self.combo(from: event) else { return event }
             picked = c
             field.stringValue = c.display
@@ -122,6 +138,14 @@ enum SpotlightShortcut {
     static func combo(from event: NSEvent) -> Combo? {
         let code = Int(event.keyCode)
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.type == .flagsChanged {
+            // A right-side modifier going down on its own.
+            guard let side = Combo.sides[code],
+                  [NSEvent.ModifierFlags.command, .option, .control, .shift, .function]
+                      .filter({ flags.contains($0) }).count == 1,
+                  !flags.intersection([.command, .option, .control, .shift]).isEmpty else { return nil }
+            return Combo(keyCode: UInt32(code), modifiers: 0, key: side)
+        }
         var mods: UInt32 = 0
         if flags.contains(.command) { mods |= UInt32(cmdKey) }
         if flags.contains(.option) { mods |= UInt32(optionKey) }

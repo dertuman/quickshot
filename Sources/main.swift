@@ -2317,6 +2317,10 @@ final class ChordHotKey {
     private var source: CFRunLoopSource?
     private var comboDown = false
     private var commandsDown = false
+    /// A right-side modifier went down alone: its key code and when, until anything else happens.
+    private var sideDown: (code: Int64, at: TimeInterval)?
+    private static let deviceModifierMask: UInt64 = 0x207F // both sides of ⌃ ⇧ ⌘ ⌥
+    private static let rightSideMask: [Int64: UInt64] = [0x3D: 0x0040, 0x36: 0x0010, 0x3E: 0x2000, 0x3C: 0x0004]
     private let onTrigger: () -> Void
     private let onBothCommands: () -> Void
 
@@ -2326,7 +2330,9 @@ final class ChordHotKey {
         self.onTrigger = onTrigger
         self.onBothCommands = onBothCommands
 
-        let mask = 1 << CGEventType.flagsChanged.rawValue
+        // Keys and clicks only cancel a lone modifier tap; the tap listens and never changes them.
+        let mask = [CGEventType.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .reduce(0) { $0 | (1 << $1.rawValue) }
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             let hotKey = Unmanaged<ChordHotKey>.fromOpaque(userInfo!).takeUnretainedValue()
             hotKey.handle(type: type, event: event)
@@ -2352,8 +2358,9 @@ final class ChordHotKey {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return
         }
-        guard type == .flagsChanged else { return }
+        guard type == .flagsChanged else { sideDown = nil; return }
         let flags = event.flags
+        handleSideTap(event: event, flags: flags)
         let fnDown = flags.contains(.maskSecondaryFn)
         let ctrlDown = flags.rawValue & Self.leftControlMask != 0
         let active = fnDown && ctrlDown
@@ -2373,6 +2380,23 @@ final class ChordHotKey {
             DispatchQueue.main.async { self.onBothCommands() }
         } else if !both {
             commandsDown = false
+        }
+    }
+
+    /// Right ⌥ (or another right-side modifier) pressed and released within half a second with no other
+    /// key, click or modifier in between: the camera spotlight key.
+    private func handleSideTap(event: CGEvent, flags: CGEventFlags) {
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        let held = flags.rawValue & Self.deviceModifierMask
+        let others = flags.intersection(.maskSecondaryFn)
+        if let own = Self.rightSideMask[code], held == own, others.isEmpty {
+            sideDown = (code, ProcessInfo.processInfo.systemUptime)
+        } else if let down = sideDown, down.code == code, held == 0,
+                  ProcessInfo.processInfo.systemUptime - down.at < 0.5 {
+            sideDown = nil
+            DispatchQueue.main.async { SpotlightShortcut.sideTapped(keyCode: Int(code)) }
+        } else {
+            sideDown = nil
         }
     }
 }
