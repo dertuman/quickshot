@@ -82,7 +82,7 @@ enum RecordingAudio {
     }
 
     /// Saves the picked microphone, asking for access the first time.
-    static func choose(micFrom popup: NSPopUpButton, onSettings: () -> Void) {
+    static func choose(micFrom popup: NSPopUpButton, onSettings: () -> Void, onRefresh: (() -> Void)? = nil) {
         let id = popup.selectedItem?.representedObject as? String
         if id == "settings" {
             popup.selectItem(at: 0)
@@ -93,8 +93,15 @@ enum RecordingAudio {
         UserDefaults.standard.set(id, forKey: micKey)
         guard id != nil, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else { return }
         AVCaptureDevice.requestAccess(for: .audio) { _ in
-            DispatchQueue.main.async { fillMicMenu(popup) }
+            DispatchQueue.main.async {
+                fillMicMenu(popup)
+                onRefresh?()
+            }
         }
+    }
+
+    static func clearMic() {
+        UserDefaults.standard.removeObject(forKey: micKey)
     }
 
     static func symbol(_ name: String) -> NSImage? {
@@ -121,6 +128,183 @@ enum RecordingAudio {
         }
         guard peak > 0 else { return 0 }
         return max(0, min(1, (20 * log10(peak) + 50) / 50))
+    }
+}
+
+// MARK: - Clearable toolbar picker
+
+/// Small inline × button inside an active recording picker pill.
+final class ClearPopupButton: NSView {
+    var onClick: (() -> Void)?
+    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 18, height: 22) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
+    func resetHover() {
+        hovered = false
+        pressed = false
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hovered || pressed {
+            let d: CGFloat = 16
+            let disc = NSRect(x: (bounds.width - d) / 2, y: (bounds.height - d) / 2, width: d, height: d)
+            NSColor(white: 1, alpha: pressed ? 0.34 : 0.22).setFill()
+            NSBezierPath(ovalIn: disc).fill()
+        }
+        let tint: NSColor = (hovered || pressed) ? .white : NSColor(white: 1, alpha: 0.62)
+        if let img = NSImage(systemSymbolName: "xmark", accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(.init(pointSize: 8.5, weight: .bold)
+                .applying(.init(paletteColors: [tint])))
+        {
+            let s = img.size
+            let x = ((bounds.width - s.width) / 2 * 2).rounded() / 2
+            let y = ((bounds.height - s.height) / 2 * 2).rounded() / 2
+            img.draw(in: NSRect(x: x, y: y, width: s.width, height: s.height))
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
+    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDragged(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        hovered = bounds.contains(p)
+        pressed = hovered
+    }
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let fire = pressed && bounds.contains(p)
+        pressed = false
+        hovered = bounds.contains(p)
+        if fire { onClick?() }
+    }
+}
+
+/// Wraps a recording input NSPopUpButton in a single pill with an inline × button when active,
+/// so any enabled input can be turned off in one click without opening its menu.
+final class ClearablePopup: NSView {
+    let popup: NSPopUpButton
+    let clearButton = ClearPopupButton()
+    private let stack: NSStackView
+    private var popupHovered = false { didSet { if popupHovered != oldValue { updatePillFill() } } }
+
+    var isClearable = false {
+        didSet {
+            guard isClearable != oldValue else { return }
+            applyClearableState()
+        }
+    }
+
+    init(popup: NSPopUpButton, clearToolTip: String, onClear: @escaping () -> Void) {
+        self.popup = popup
+        popup.isBordered = false
+        popup.font = .systemFont(ofSize: NSFont.systemFontSize)
+        (popup.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
+        popup.setContentHuggingPriority(.required, for: .horizontal)
+        popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        clearButton.toolTip = clearToolTip
+        clearButton.setAccessibilityLabel(clearToolTip)
+        clearButton.onClick = onClear
+
+        stack = NSStackView(views: [popup, clearButton])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 2
+        stack.detachesHiddenViews = true
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        super.init(frame: .zero)
+        appearance = NSAppearance(named: .darkAqua)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        applyClearableState()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// Route the full pill area unambiguously: clear button hits ×, everywhere else on the pill opens the popup.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if !clearButton.isHidden {
+            let clearPoint = clearButton.convert(local, from: self)
+            if clearButton.bounds.contains(clearPoint) { return clearButton }
+        }
+        return popup
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = 6
+    }
+
+    func isPointOverClearButton(_ pointInWindow: NSPoint) -> Bool {
+        guard !clearButton.isHidden else { return false }
+        return clearButton.bounds.contains(clearButton.convert(pointInWindow, from: nil))
+    }
+
+    private func applyClearableState() {
+        clearButton.isHidden = !isClearable
+        if !isClearable { clearButton.resetHover() }
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 7, bottom: 0, right: isClearable ? 4 : 7)
+        updatePillFill()
+        invalidateIntrinsicContentSize()
+    }
+
+    private func updatePillFill() {
+        let alpha: CGFloat
+        if isClearable {
+            alpha = popupHovered ? 0.23 : 0.17
+        } else {
+            alpha = popupHovered ? 0.17 : 0.11
+        }
+        layer?.backgroundColor = NSColor(white: 1, alpha: alpha).cgColor
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        popupHovered = !isPointOverClearButton(event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        popupHovered = !isPointOverClearButton(event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        popupHovered = false
     }
 }
 

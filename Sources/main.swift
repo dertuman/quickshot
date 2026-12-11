@@ -102,8 +102,11 @@ final class OverlayView: NSView {
     private var origRect: NSRect = .zero
 
     private var toolbar: NSView?
+    private var toolbarStack: NSStackView?
     private var toolControl: NSSegmentedControl?
-    private var cameraPopup: NSPopUpButton?
+    private var micPicker: ClearablePopup?
+    private var systemPicker: ClearablePopup?
+    private var cameraPicker: ClearablePopup?
     private var ratioPopup: NSPopUpButton?
     /// The shape picked in the toolbar; it holds while dragging. Nil: free, with snapping.
     private(set) var ratioLock: AspectRatio?
@@ -116,6 +119,10 @@ final class OverlayView: NSView {
     init(frame: NSRect, image: CGImage) {
         self.screenImage = image
         super.init(frame: frame)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -600,7 +607,9 @@ final class OverlayView: NSView {
             return
         }
         if overToolbar(p) {
-            NSCursor.arrow.set()
+            let winPoint = convert(p, to: nil)
+            let overClear = [micPicker, systemPicker, cameraPicker].contains { $0?.isPointOverClearButton(winPoint) == true }
+            (overClear ? NSCursor.pointingHand : NSCursor.arrow).set()
         } else if let h = hoveredHandle {
             resizeCursor(for: h).set()
         } else if let sel = selection, sel.contains(p) {
@@ -741,16 +750,32 @@ final class OverlayView: NSView {
         let micPopup = RecordingAudio.micPopup(target: self, action: #selector(micChanged(_:)))
         let systemPopup = RecordingAudio.systemPopup(target: self, action: #selector(systemAudioChanged(_:)))
         let cameraPopup = RecordingCamera.popup(target: self, action: #selector(cameraChanged(_:)))
-        self.cameraPopup = cameraPopup
+        let micPicker = ClearablePopup(popup: micPopup, clearToolTip: "Turn off microphone") { [weak self] in
+            self?.clearMic()
+        }
+        let systemPicker = ClearablePopup(popup: systemPopup, clearToolTip: "Turn off computer audio") { [weak self] in
+            self?.clearSystemAudio()
+        }
+        let cameraPicker = ClearablePopup(popup: cameraPopup, clearToolTip: "Turn off camera") { [weak self] in
+            self?.clearCamera()
+        }
+        self.micPicker = micPicker
+        self.systemPicker = systemPicker
+        self.cameraPicker = cameraPicker
         NotificationCenter.default.addObserver(self, selector: #selector(cameraClosed),
                                                name: CameraBubble.closedNotification, object: nil)
-        let recordGroup = NSStackView(views: [recordButton, micPopup, systemPopup, cameraPopup])
+        let recordGroup = NSStackView(views: [recordButton, micPicker, systemPicker, cameraPicker])
         recordGroup.spacing = 4
+        for picker in [micPicker, systemPicker, cameraPicker] {
+            picker.heightAnchor.constraint(equalTo: recordButton.heightAnchor).isActive = true
+        }
         let ratioPopup = buildRatioPopup()
 
         let stack = NSStackView(views: [control, undoButton, ratioPopup, recordGroup, t3Button, copyButton, saveButton, cancelButton])
         stack.orientation = .horizontal
         stack.spacing = 8
+        toolbarStack = stack
+        updatePickerClearableStates()
         let fit = stack.fittingSize
         let pad: CGFloat = 8
         let container = NSView(frame: NSRect(x: 0, y: 0, width: fit.width + pad * 2, height: fit.height + pad * 2))
@@ -761,6 +786,34 @@ final class OverlayView: NSView {
         container.addSubview(stack)
         addSubview(container)
         return container
+    }
+
+    private func updatePickerClearableStates() {
+        micPicker?.isClearable = micPicker.map {
+            $0.popup.indexOfSelectedItem > 0 && ($0.popup.selectedItem?.representedObject as? String) != "settings"
+        } ?? false
+        systemPicker?.isClearable = systemPicker.map { $0.popup.indexOfSelectedItem == 1 } ?? false
+        cameraPicker?.isClearable = cameraPicker.map {
+            $0.popup.indexOfSelectedItem > 0 && ($0.popup.selectedItem?.representedObject as? String) != "settings"
+        } ?? false
+    }
+
+    private func relayoutToolbar() {
+        guard let bar = toolbar, let stack = toolbarStack else { return }
+        let pad: CGFloat = 8
+        stack.layoutSubtreeIfNeeded()
+        let fit = stack.fittingSize
+        bar.setFrameSize(NSSize(width: fit.width + pad * 2, height: fit.height + pad * 2))
+        stack.frame = NSRect(x: pad, y: pad, width: fit.width, height: fit.height)
+        updateToolbar()
+        if let loc = window?.mouseLocationOutsideOfEventStream {
+            applyCursor(at: convert(loc, from: nil))
+        }
+    }
+
+    private func syncRecordPickers() {
+        updatePickerClearableStates()
+        relayoutToolbar()
     }
 
     func updateToolbar() {
@@ -842,17 +895,36 @@ final class OverlayView: NSView {
     @objc private func undoPressed() { undoAnnotation(); window?.makeFirstResponder(self) }
     @objc private func recordPressed() { session?.startRecording(from: self) }
     @objc private func micChanged(_ sender: NSPopUpButton) {
-        RecordingAudio.choose(micFrom: sender) { session?.dismiss() }
+        RecordingAudio.choose(micFrom: sender, onSettings: { session?.dismiss() }) { [weak self] in
+            self?.syncRecordPickers()
+        }
+        syncRecordPickers()
+        window?.makeFirstResponder(self)
+    }
+    private func clearMic() {
+        RecordingAudio.clearMic()
+        micPicker?.popup.selectItem(at: 0)
+        syncRecordPickers()
         window?.makeFirstResponder(self)
     }
     @objc private func systemAudioChanged(_ sender: NSPopUpButton) {
         RecordingAudio.systemAudio = sender.indexOfSelectedItem == 1
+        syncRecordPickers()
+        window?.makeFirstResponder(self)
+    }
+    private func clearSystemAudio() {
+        RecordingAudio.systemAudio = false
+        systemPicker?.popup.selectItem(at: 0)
+        syncRecordPickers()
         window?.makeFirstResponder(self)
     }
     /// Picking a camera shows the bubble right away so it can be placed before recording.
     /// It is remembered, and later recordings start it on their own; screenshots never do.
     @objc private func cameraChanged(_ sender: NSPopUpButton) {
-        defer { window?.makeFirstResponder(self) }
+        defer {
+            syncRecordPickers()
+            window?.makeFirstResponder(self)
+        }
         let id = sender.selectedItem?.representedObject as? String
         if id == "settings" {
             sender.selectItem(at: 0)
@@ -865,13 +937,22 @@ final class OverlayView: NSView {
             CameraBubble.shared.hide()
             return
         }
-        CameraBubble.shared.show(device: device, in: sel.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)) { _ in
+        CameraBubble.shared.show(device: device, in: sel.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)) { [weak self] _ in
             // A first-time prompt may have been refused: show that in the menu too.
             RecordingCamera.fill(sender)
+            self?.syncRecordPickers()
         }
     }
+    private func clearCamera() {
+        RecordingCamera.savedID = nil
+        CameraBubble.shared.hide()
+        cameraPicker?.popup.selectItem(at: 0)
+        syncRecordPickers()
+        window?.makeFirstResponder(self)
+    }
     @objc private func cameraClosed() {
-        if let cameraPopup { RecordingCamera.fill(cameraPopup) }
+        if let cameraPopup = cameraPicker?.popup { RecordingCamera.fill(cameraPopup) }
+        syncRecordPickers()
     }
     @objc private func copyPressed() { session?.copyAndFinish(from: self) }
     @objc private func savePressed() { session?.saveAndFinish(from: self) }
