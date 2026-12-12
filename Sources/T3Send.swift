@@ -77,11 +77,12 @@ final class T3Sender: NSObject, NSTextFieldDelegate {
     // MARK: Prompt panel
 
     private func present() {
+        let useKingdoms = PromptRouteConfig.isKingdomsEnabled
         let width: CGFloat = 460
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 132),
                             styleMask: [.titled, .closable, .fullSizeContentView],
                             backing: .buffered, defer: false)
-        panel.title = "Send to T3"
+        panel.title = useKingdoms ? "Send to Pushkin" : "Send to T3"
         panel.level = .floating
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
@@ -96,12 +97,14 @@ final class T3Sender: NSObject, NSTextFieldDelegate {
         thumb.layer?.masksToBounds = true
 
         let field = NSTextField(frame: NSRect(x: 92, y: 76, width: width - 108, height: 24))
-        field.placeholderString = "What should the agent do with this? (optional)"
+        field.placeholderString = useKingdoms ? "What should Pushkin do with this? (optional)" : "What should the agent do with this? (optional)"
         field.delegate = self
         field.target = self
         field.action = #selector(send)
 
-        let project = NSTextField(labelWithString: "New thread in \(Self.displayPath(Self.project))")
+        let project = NSTextField(labelWithString: useKingdoms
+            ? "Pushkin at \(PromptRouteConfig.displayURL)"
+            : "New thread in \(Self.displayPath(Self.project))")
         project.font = .systemFont(ofSize: 11)
         project.textColor = .secondaryLabelColor
         project.frame = NSRect(x: 92, y: 52, width: width - 108, height: 16)
@@ -162,32 +165,47 @@ final class T3Sender: NSObject, NSTextFieldDelegate {
         }
         let title = prompt.isEmpty ? "Screenshot" : String(prompt.split(separator: "\n").first ?? "Screenshot").prefix(80).description
 
+        let useKingdoms = PromptRouteConfig.isKingdomsEnabled
         sendButton?.isEnabled = false
         field?.isEnabled = false
         status?.textColor = .secondaryLabelColor
-        status?.stringValue = "Starting thread…"
+        status?.stringValue = useKingdoms ? "Sending to Pushkin…" : "Starting thread…"
 
-        let cli = Self.cli, project = Self.project
+        let cli = Self.cli, project = Self.project, pngData = self.png
         DispatchQueue.global(qos: .userInitiated).async {
             _ = self.prepared.wait(timeout: .now() + 4)
             self.lock.lock()
             let context = self.context, located = self.located
             self.lock.unlock()
-            let message = Self.message(prompt: prompt, image: url, context: context, located: located)
-            let result = Self.run(cli, ["thread", "start", "--json", "--title", title, project, "-"], stdin: message)
-            DispatchQueue.main.async { self.finish(result) }
+            let result: (code: Int32, out: String, err: String)
+            if useKingdoms {
+                result = KingdomsClient.send(
+                    imageData: pngData,
+                    imageName: url.lastPathComponent,
+                    prompt: prompt,
+                    kingdom: nil,
+                    threadID: nil,
+                    context: context,
+                    located: located
+                )
+            } else {
+                let message = Self.message(prompt: prompt, image: url, context: context, located: located)
+                result = Self.run(cli, ["thread", "start", "--json", "--title", title, project, "-"], stdin: message)
+            }
+            DispatchQueue.main.async { self.finish(result, useKingdoms: useKingdoms) }
         }
     }
 
-    private func finish(_ r: (code: Int32, out: String, err: String)) {
+    private func finish(_ r: (code: Int32, out: String, err: String), useKingdoms: Bool = false) {
         guard r.code == 0 else {
             let detail = r.err.trimmingCharacters(in: .whitespacesAndNewlines)
-            showError(detail.isEmpty ? "t3 exited with status \(r.code)" : detail)
+            let fallback = useKingdoms ? "Kingdoms Pushkin request failed" : "t3 exited with status \(r.code)"
+            showError(detail.isEmpty ? fallback : detail)
             sendButton?.isEnabled = true
             field?.isEnabled = true
             return
         }
-        // Sent: the thread runs in T3 without pulling it to the front.
+        // Sent: runs in the background without pulling the target window to the front.
         sent = true
         close()
     }

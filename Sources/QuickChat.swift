@@ -22,6 +22,10 @@ enum QuickChat {
 
     static func trigger(pick: Bool = false) {
         guard !busy else { return }
+        if PromptRouteConfig.isKingdomsEnabled {
+            triggerKingdoms()
+            return
+        }
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: T3Sender.t3BundleID) != nil else {
             NSSound.beep(); return
         }
@@ -48,6 +52,30 @@ enum QuickChat {
             return
         }
         capture(source) { finish($0, source.rect) }
+    }
+
+    private static func triggerKingdoms() {
+        busy = true
+        chip?.close()
+        let finish: (CGImage?, AppWindow?) -> Void = { image, source in
+            busy = false
+            guard let image, let png = pngData(image) else { NSSound.beep(); return }
+            HistoryStore.shared.saveImage(png)
+            HistoryWindowController.shared?.reload()
+            T3Sender.begin(png: png, source: source)
+        }
+        guard CGPreflightScreenCaptureAccess() else { busy = false; NSSound.beep(); return }
+        let front = NSWorkspace.shared.frontmostApplication
+        let windows = CaptureSession.onScreenAppWindows()
+        let frontWindow = windows.first(where: { $0.pid == front?.processIdentifier }) ?? windows.first
+        if captureMode == .screen {
+            let mouse = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens[0]
+            captureScreen(screen) { finish($0, frontWindow) }
+            return
+        }
+        guard let source = frontWindow else { busy = false; NSSound.beep(); return }
+        capture(source) { finish($0, source) }
     }
 
     private static func showChip(_ image: CGImage, sentTo target: ChatTarget, openPicker: Bool) {

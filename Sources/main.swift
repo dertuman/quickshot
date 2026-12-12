@@ -733,8 +733,9 @@ final class OverlayView: NSView {
         let recordButton = NSButton(title: "Record", target: self, action: #selector(recordPressed))
         let saveButton = NSButton(title: "Save…", target: self, action: #selector(savePressed))
         let copyButton = NSButton(title: "Copy", target: self, action: #selector(copyPressed))
-        let t3Button = NSButton(title: "T3", target: self, action: #selector(t3Pressed))
-        t3Button.toolTip = "Send to T3 Code as a new thread (T)"
+        let useKingdoms = PromptRouteConfig.isKingdomsEnabled
+        let t3Button = NSButton(title: useKingdoms ? "Pushkin" : "T3", target: self, action: #selector(t3Pressed))
+        t3Button.toolTip = useKingdoms ? "Send to Pushkin in Kingdoms (T)" : "Send to T3 Code as a new thread (T)"
         let cancelButton = NSButton(title: "✕", target: self, action: #selector(cancelPressed))
         copyButton.keyEquivalent = "\r"
         undoButton.toolTip = "Undo last drawing (⌘Z)"
@@ -2493,6 +2494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var keepHistoryMenuItem: NSMenuItem?
     private var highQualityMenuItem: NSMenuItem?
     private var spotlightMenuItem: NSMenuItem?
+    private var quickChatHeaderItem: NSMenuItem?
     private var quickChatCaptureItems: [NSMenuItem] = []
 
     @objc private func setQuickChatCapture(_ sender: NSMenuItem) {
@@ -2544,9 +2546,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(spotlightItem)
         spotlightMenuItem = spotlightItem
         menu.addItem(.separator())
-        let both = NSMenuItem(title: "Both ⌘ to T3", action: nil, keyEquivalent: "")
+        let both = NSMenuItem(title: PromptRouteConfig.isKingdomsEnabled ? "Both ⌘ to Pushkin" : "Both ⌘ to T3", action: nil, keyEquivalent: "")
         both.isEnabled = false
         menu.addItem(both)
+        quickChatHeaderItem = both
         for (title, mode) in [("Full Screen", QuickChat.Capture.screen), ("Front Window", .window)] {
             let mi = NSMenuItem(title: title, action: #selector(setQuickChatCapture(_:)), keyEquivalent: "")
             mi.target = self
@@ -2654,6 +2657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keepHistoryMenuItem?.state = HistoryStore.shared.isEnabled ? .on : .off
         highQualityMenuItem?.state = RecordingQuality.saved == .high ? .on : .off
         spotlightMenuItem?.title = "Camera Spotlight (\(SpotlightShortcut.combo.display))…"
+        quickChatHeaderItem?.title = PromptRouteConfig.isKingdomsEnabled ? "Both ⌘ to Pushkin" : "Both ⌘ to T3"
         for mi in quickChatCaptureItems {
             mi.state = mi.representedObject as? String == QuickChat.captureMode.rawValue ? .on : .off
         }
@@ -2702,6 +2706,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 // MARK: - Entry point
+
+if let code = PromptRouteCLI.runIfRequested(arguments: CommandLine.arguments) {
+    exit(code)
+}
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
