@@ -1,5 +1,9 @@
-#!/bin/zsh
+#!/bin/sh
 set -e
+if [ "$(uname -s)" != Darwin ]; then
+    echo "QuickShot requires macOS and the Xcode Command Line Tools. For portable checks, run python3 -m unittest discover -s tests -p test_control_client.py" >&2
+    exit 1
+fi
 cd "$(dirname "$0")"
 
 APP=build/QuickShot.app
