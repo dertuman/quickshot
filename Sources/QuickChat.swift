@@ -1,10 +1,10 @@
 import Cocoa
 import ScreenCaptureKit
 
-// Both ⌘ keys: screenshot the screen under the pointer (or the front window) and send it to
-// Pushkin in Kingdoms: the send panel opens with the default target (Pushkin in Home to start
-// with) for an optional prompt. Change there sends this one elsewhere; the menu bar's Both ⌘
-// item, or ⌘D in the picker, changes the default.
+// Both ⌘ keys: screenshot the screen under the pointer (or the front window), queue the PNG in
+// ~/.kingdoms/quickshot/ for the main Ask Pushkin draft, and activate the Kingdoms Mac app.
+// `quickshotctl quickchat` still uses `trigger(pick:)` to open the Pushkin send panel aimed at
+// the default target (ChatTarget.standard).
 enum QuickChat {
     private static var busy = false
     private static var picker: QuickPicker?
@@ -28,16 +28,82 @@ enum QuickChat {
             PushkinSender.begin(png: png, source: source, pick: pick)
         }
         guard CGPreflightScreenCaptureAccess() else { busy = false; NSSound.beep(); return }
+        captureSelected(finish)
+    }
+
+    static func captureForPushkin() {
+        guard !busy else { return }
+        guard CGPreflightScreenCaptureAccess() else {
+            CGRequestScreenCaptureAccess()
+            return
+        }
+        busy = true
+        captureSelected { image, _ in
+            defer { busy = false }
+            guard let image, let png = pngData(image) else { NSSound.beep(); return }
+            HistoryStore.shared.saveImage(png)
+            HistoryWindowController.shared?.reload()
+            deliverToKingdoms(png)
+        }
+    }
+
+    // Publish before activating the app. A cold renderer can pick up the same file on mount.
+    private static func deliverToKingdoms(_ png: Data) {
+        let fm = FileManager.default
+        let inbox = fm.homeDirectoryForCurrentUser.appendingPathComponent(".kingdoms/quickshot", isDirectory: true)
+        let file = inbox.appendingPathComponent(UUID().uuidString.lowercased() + ".png")
+        do {
+            try fm.createDirectory(at: inbox, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            try png.write(to: file, options: .atomic)
+        } catch {
+            // Keep a recoverable copy even with History disabled.
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "Screenshot.png"
+            panel.message = "Couldn’t queue the screenshot for Kingdoms. Save a copy."
+            if panel.runModal() == .OK, let url = panel.url {
+                do { try png.write(to: url, options: .atomic) }
+                catch { NSApp.presentError(error) }
+            }
+            return
+        }
+        func revealPending() {
+            if fm.fileExists(atPath: file.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            }
+        }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.kingdoms.desktop") else {
+            revealPending()
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: app, configuration: config) { running, _ in
+            DispatchQueue.main.async {
+                guard let running else { revealPending(); return }
+                running.unhide()
+                running.activate()
+            }
+        }
+    }
+
+    private static func captureSelected(_ finish: @escaping (CGImage?, AppWindow?) -> Void) {
         let front = NSWorkspace.shared.frontmostApplication
         let windows = CaptureSession.onScreenAppWindows()
         let frontWindow = windows.first(where: { $0.pid == front?.processIdentifier }) ?? windows.first
         if captureMode == .screen {
             let mouse = NSEvent.mouseLocation
-            let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens[0]
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens.first else {
+                finish(nil, frontWindow)
+                return
+            }
             captureScreen(screen) { finish($0, frontWindow) }
             return
         }
-        guard let source = frontWindow else { busy = false; NSSound.beep(); return }
+        guard let source = frontWindow else {
+            finish(nil, nil)
+            return
+        }
         capture(source) { finish($0, source) }
     }
 

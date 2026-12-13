@@ -2452,7 +2452,7 @@ final class ChordHotKey {
             comboDown = false
         }
 
-        // Both ⌘ keys together (left and right), nothing else held: send to Pushkin.
+        // Both ⌘ keys together (left and right), nothing else held: attach to Pushkin.
         let both = flags.rawValue & Self.leftCommandMask != 0 && flags.rawValue & Self.rightCommandMask != 0
         let others: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
         let bothOnly = both && flags.intersection(others).isEmpty
@@ -2547,11 +2547,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(spotlightItem)
         spotlightMenuItem = spotlightItem
         menu.addItem(.separator())
-        let both = NSMenuItem(title: "", action: #selector(chooseQuickChatTarget), keyEquivalent: "")
-        both.target = self
-        both.toolTip = "Both ⌘ keys screenshot and send to Pushkin in Kingdoms. Click to choose where."
+        let both = NSMenuItem(title: "Both ⌘ to Pushkin", action: nil, keyEquivalent: "")
+        both.isEnabled = false
         menu.addItem(both)
-        quickChatHeaderItem = both
         for (title, mode) in [("Full Screen", QuickChat.Capture.screen), ("Front Window", .window)] {
             let mi = NSMenuItem(title: title, action: #selector(setQuickChatCapture(_:)), keyEquivalent: "")
             mi.target = self
@@ -2560,6 +2558,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(mi)
             quickChatCaptureItems.append(mi)
         }
+        let sendTarget = NSMenuItem(title: "", action: #selector(chooseQuickChatTarget), keyEquivalent: "")
+        sendTarget.target = self
+        sendTarget.toolTip = "Default Kingdoms target for Send to Pushkin (T) and quickshotctl quickchat."
+        menu.addItem(sendTarget)
+        quickChatHeaderItem = sendTarget
         menu.addItem(.separator())
         let statusLine = NSMenuItem(title: "", action: #selector(openAccessibilitySettings),
                                     keyEquivalent: "")
@@ -2659,7 +2662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keepHistoryMenuItem?.state = HistoryStore.shared.isEnabled ? .on : .off
         highQualityMenuItem?.state = RecordingQuality.saved == .high ? .on : .off
         spotlightMenuItem?.title = "Camera Spotlight (\(SpotlightShortcut.combo.display))…"
-        quickChatHeaderItem?.title = "Both ⌘ to \(ChatTarget.standard.summary)…"
+        quickChatHeaderItem?.title = "Send to \(ChatTarget.standard.summary)…"
         for mi in quickChatCaptureItems {
             mi.state = mi.representedObject as? String == QuickChat.captureMode.rawValue ? .on : .off
         }
@@ -2674,7 +2677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func installHotkey() {
         let hk = ChordHotKey(onTrigger: { AppDelegate.shared?.startCapture() },
-                             onBothCommands: { QuickChat.trigger() })
+                             onBothCommands: { QuickChat.captureForPushkin() })
         if hk.isActive {
             hotKey = hk
             retryTimer?.invalidate()
