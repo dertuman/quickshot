@@ -11,6 +11,18 @@ import Cocoa
 //            Called as `<locator> --image <png> [--url <page>]`. Skipped when it is missing.
 final class PushkinSender: NSObject, NSTextFieldDelegate {
     static var current: PushkinSender?
+    private static var defaultPicker: QuickPicker?
+
+    static func chooseDefaultTarget() {
+        guard defaultPicker == nil else { return }
+        let back = NSWorkspace.shared.frontmostApplication
+        let p = QuickPicker(image: nil, sentTo: ChatTarget.standard, choosingDefault: true) { _, _ in
+            defaultPicker = nil
+            back?.activate()
+        }
+        defaultPicker = p
+        p.show()
+    }
 
     private let png: Data
     private let source: AppWindow?

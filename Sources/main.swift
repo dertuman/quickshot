@@ -2496,7 +2496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quickChatHeaderItem: NSMenuItem?
     private var quickChatCaptureItems: [NSMenuItem] = []
 
-    @objc private func chooseQuickChatTarget() { QuickChat.chooseDefault() }
+    @objc private func chooseQuickChatTarget() { PushkinSender.chooseDefaultTarget() }
 
     @objc private func setQuickChatCapture(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let mode = QuickChat.Capture(rawValue: raw) {
@@ -2560,7 +2560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let sendTarget = NSMenuItem(title: "", action: #selector(chooseQuickChatTarget), keyEquivalent: "")
         sendTarget.target = self
-        sendTarget.toolTip = "Default Kingdoms target for Send to Pushkin (T) and quickshotctl quickchat."
+        sendTarget.toolTip = "Default Kingdoms target for Send to Pushkin (T)."
         menu.addItem(sendTarget)
         quickChatHeaderItem = sendTarget
         menu.addItem(.separator())

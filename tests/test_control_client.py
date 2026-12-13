@@ -59,4 +59,16 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(requests,[])
         self.assertIn('--display requires --rect',result.stderr)
 
+    def test_quickchat_dispatches_without_picker_flag(self):
+        result,requests=self.invoke(['quickchat','--capture','window'],{'ok':True,'id':'00000000-0000-4000-8000-000000000000'})
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(requests[0]['command'],'quickchat')
+        self.assertEqual(requests[0]['capture'],'window')
+        self.assertNotIn('pick',requests[0])
+
+    def test_quickchat_rejects_removed_pick_flag(self):
+        result,requests=self.invoke(['quickchat','--pick'])
+        self.assertEqual(result.returncode,2)
+        self.assertEqual(requests,[])
+
 if __name__=='__main__': unittest.main()

@@ -80,7 +80,7 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
     private let choosingDefault: Bool
 
     /// `sentTo` is the current choice and starts highlighted (Pushkin when nil).
-    /// `choosingDefault`: ↵ makes the target the default (the menu bar's Both ⌘ item).
+    /// `choosingDefault`: ↵ makes the target the default (the menu bar's Send to... item).
     init(image: NSImage?, sentTo: ChatTarget? = nil, choosingDefault: Bool = false,
          done: @escaping (ChatTarget?, NSRect?) -> Void) {
         self.image = image

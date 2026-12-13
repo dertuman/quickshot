@@ -49,8 +49,12 @@ final class AutomationControl {
         if r["command"] as? String == "quickchat" {
             // Same as pressing both ⌘ keys. --capture also changes what it captures from now on.
             if let raw = r["capture"] as? String, let mode = QuickChat.Capture(rawValue: raw) { QuickChat.captureMode = mode }
-            QuickChat.trigger(pick: r["pick"] as? Bool == true)
-            reply(["ok": true])
+            QuickChat.captureForPushkin { result in
+                switch result {
+                case .success(let id): reply(["ok": true, "id": id])
+                case .failure(let error): reply(["ok": false, "error": error.localizedDescription])
+                }
+            }
             return
         }
         if r["command"] as? String == "overlay" {
