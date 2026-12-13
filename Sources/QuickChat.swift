@@ -1,7 +1,7 @@
 import Cocoa
 import ScreenCaptureKit
 
-// Both ⌘ keys: screenshot the front window and fly it into T3 Code, attached in the composer of
+// The quickchat automation can screenshot the front window and fly it into T3 Code, attached in the composer of
 // the default target (a new thread in Home to start with) and ready for a prompt. No questions
 // first. Afterwards a small chip says where it went; click it to send the screenshot somewhere
 // else (a new thread in any project, or an existing thread) or to change the default.
@@ -35,16 +35,77 @@ enum QuickChat {
             }
         }
         guard CGPreflightScreenCaptureAccess() else { send(nil, to: target, from: nil) { _ in }; return }
+        captureSelected(finish)
+    }
+
+    static func captureForPushkin() {
+        guard !busy else { return }
+        guard CGPreflightScreenCaptureAccess() else {
+            CGRequestScreenCaptureAccess()
+            return
+        }
+        busy = true
+        chip?.close()
+        captureSelected { image, _ in
+            defer { busy = false }
+            guard let image, let png = pngData(image) else { NSSound.beep(); return }
+            HistoryStore.shared.saveImage(png)
+            HistoryWindowController.shared?.reload()
+            deliverToKingdoms(png)
+        }
+    }
+
+    // Publish before activating the app. A cold renderer can pick up the same file on mount.
+    private static func deliverToKingdoms(_ png: Data) {
+        let fm = FileManager.default
+        let inbox = fm.homeDirectoryForCurrentUser.appendingPathComponent(".kingdoms/quickshot", isDirectory: true)
+        let file = inbox.appendingPathComponent(UUID().uuidString.lowercased() + ".png")
+        do {
+            try fm.createDirectory(at: inbox, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            try png.write(to: file, options: .atomic)
+        } catch {
+            // Keep a recoverable copy even with History disabled.
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "Screenshot.png"
+            panel.message = "Couldn’t queue the screenshot for Kingdoms. Save a copy."
+            if panel.runModal() == .OK, let url = panel.url {
+                do { try png.write(to: url, options: .atomic) }
+                catch { NSApp.presentError(error) }
+            }
+            return
+        }
+        func revealPending() {
+            if fm.fileExists(atPath: file.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            }
+        }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.kingdoms.desktop") else {
+            revealPending()
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: app, configuration: config) { running, _ in
+            DispatchQueue.main.async {
+                guard let running else { revealPending(); return }
+                running.unhide()
+                running.activate()
+            }
+        }
+    }
+
+    private static func captureSelected(_ finish: @escaping (CGImage?, NSRect) -> Void) {
         if captureMode == .screen {
             let mouse = NSEvent.mouseLocation
-            let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens[0]
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.screens.first else { finish(nil, .zero); return }
             captureScreen(screen) { finish($0, screen.frame) }
             return
         }
         let front = NSWorkspace.shared.frontmostApplication
         let windows = CaptureSession.onScreenAppWindows()
         guard let source = windows.first(where: { $0.pid == front?.processIdentifier }) ?? windows.first else {
-            send(nil, to: target, from: nil) { _ in }
+            finish(nil, .zero)
             return
         }
         capture(source) { finish($0, source.rect) }

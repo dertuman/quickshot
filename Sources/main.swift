@@ -2045,7 +2045,7 @@ final class ChordHotKey {
             comboDown = false
         }
 
-        // Both ⌘ keys together (left and right), nothing else held: new T3 chat.
+        // Both ⌘ keys together (left and right), nothing else held: attach to Pushkin.
         let both = flags.rawValue & Self.leftCommandMask != 0 && flags.rawValue & Self.rightCommandMask != 0
         let others: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
         let bothOnly = both && flags.intersection(others).isEmpty
@@ -2108,7 +2108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(keepItem)
         keepHistoryMenuItem = keepItem
         menu.addItem(.separator())
-        let both = NSMenuItem(title: "Both ⌘ to T3", action: nil, keyEquivalent: "")
+        let both = NSMenuItem(title: "Both ⌘ to Pushkin", action: nil, keyEquivalent: "")
         both.isEnabled = false
         menu.addItem(both)
         for (title, mode) in [("Full Screen", QuickChat.Capture.screen), ("Front Window", .window)] {
@@ -2222,7 +2222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func installHotkey() {
         let hk = ChordHotKey(onTrigger: { AppDelegate.shared?.startCapture() },
-                             onBothCommands: { QuickChat.trigger() })
+                             onBothCommands: { QuickChat.captureForPushkin() })
         if hk.isActive {
             hotKey = hk
             retryTimer?.invalidate()
