@@ -677,7 +677,7 @@ final class OverlayView: NSView {
         } else if key == "r" {
             session?.startRecording(from: self)
         } else if key == "t" {
-            session?.sendToT3(from: self)
+            session?.sendToPushkin(from: self)
         } else if key == "m" || key == "v" {
             selectTool(.move)
         } else if key == "g" {
@@ -733,9 +733,8 @@ final class OverlayView: NSView {
         let recordButton = NSButton(title: "Record", target: self, action: #selector(recordPressed))
         let saveButton = NSButton(title: "Save…", target: self, action: #selector(savePressed))
         let copyButton = NSButton(title: "Copy", target: self, action: #selector(copyPressed))
-        let useKingdoms = PromptRouteConfig.isKingdomsEnabled
-        let t3Button = NSButton(title: useKingdoms ? "Pushkin" : "T3", target: self, action: #selector(t3Pressed))
-        t3Button.toolTip = useKingdoms ? "Send to Pushkin in Kingdoms (T)" : "Send to T3 Code as a new thread (T)"
+        let pushkinButton = NSButton(title: "Pushkin", target: self, action: #selector(pushkinPressed))
+        pushkinButton.toolTip = "Send to Pushkin in Kingdoms (T)"
         let cancelButton = NSButton(title: "✕", target: self, action: #selector(cancelPressed))
         copyButton.keyEquivalent = "\r"
         undoButton.toolTip = "Undo last drawing (⌘Z)"
@@ -743,7 +742,7 @@ final class OverlayView: NSView {
         saveButton.toolTip = "Save as PNG (⌘S)"
         copyButton.toolTip = "Copy and close (⏎, double-click)"
         cancelButton.toolTip = "Cancel (Esc)"
-        for b in [undoButton, recordButton, saveButton, t3Button, copyButton, cancelButton] {
+        for b in [undoButton, recordButton, saveButton, pushkinButton, copyButton, cancelButton] {
             b.bezelStyle = .rounded
             b.controlSize = .regular
         }
@@ -772,7 +771,7 @@ final class OverlayView: NSView {
         }
         let ratioPopup = buildRatioPopup()
 
-        let stack = NSStackView(views: [control, undoButton, ratioPopup, recordGroup, t3Button, copyButton, saveButton, cancelButton])
+        let stack = NSStackView(views: [control, undoButton, ratioPopup, recordGroup, pushkinButton, copyButton, saveButton, cancelButton])
         stack.orientation = .horizontal
         stack.spacing = 8
         toolbarStack = stack
@@ -957,7 +956,7 @@ final class OverlayView: NSView {
     }
     @objc private func copyPressed() { session?.copyAndFinish(from: self) }
     @objc private func savePressed() { session?.saveAndFinish(from: self) }
-    @objc private func t3Pressed() { session?.sendToT3(from: self) }
+    @objc private func pushkinPressed() { session?.sendToPushkin(from: self) }
     @objc private func cancelPressed() { session?.dismiss() }
 
     // MARK: Composite
@@ -2284,7 +2283,7 @@ final class CaptureSession {
         dismiss()
     }
 
-    func sendToT3(from view: OverlayView) {
+    func sendToPushkin(from view: OverlayView) {
         guard let rep = view.renderComposite(),
               let png = rep.representation(using: .png, properties: [:]) else { return }
         // The frontmost window under the middle of the selection is what the screenshot shows.
@@ -2296,7 +2295,7 @@ final class CaptureSession {
         HistoryWindowController.shared?.reload()
         if let sel = view.selection { CaptureFlash.show(sel.offsetBy(dx: view.screenFrame.minX, dy: view.screenFrame.minY)) }
         dismiss()
-        T3Sender.begin(png: png, source: source)
+        PushkinSender.begin(png: png, source: source)
     }
 
     func startRecording(from view: OverlayView) {
@@ -2453,7 +2452,7 @@ final class ChordHotKey {
             comboDown = false
         }
 
-        // Both ⌘ keys together (left and right), nothing else held: new T3 chat.
+        // Both ⌘ keys together (left and right), nothing else held: send to Pushkin.
         let both = flags.rawValue & Self.leftCommandMask != 0 && flags.rawValue & Self.rightCommandMask != 0
         let others: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
         let bothOnly = both && flags.intersection(others).isEmpty
@@ -2496,6 +2495,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var spotlightMenuItem: NSMenuItem?
     private var quickChatHeaderItem: NSMenuItem?
     private var quickChatCaptureItems: [NSMenuItem] = []
+
+    @objc private func chooseQuickChatTarget() { QuickChat.chooseDefault() }
 
     @objc private func setQuickChatCapture(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let mode = QuickChat.Capture(rawValue: raw) {
@@ -2546,8 +2547,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(spotlightItem)
         spotlightMenuItem = spotlightItem
         menu.addItem(.separator())
-        let both = NSMenuItem(title: PromptRouteConfig.isKingdomsEnabled ? "Both ⌘ to Pushkin" : "Both ⌘ to T3", action: nil, keyEquivalent: "")
-        both.isEnabled = false
+        let both = NSMenuItem(title: "", action: #selector(chooseQuickChatTarget), keyEquivalent: "")
+        both.target = self
+        both.toolTip = "Both ⌘ keys screenshot and send to Pushkin in Kingdoms. Click to choose where."
         menu.addItem(both)
         quickChatHeaderItem = both
         for (title, mode) in [("Full Screen", QuickChat.Capture.screen), ("Front Window", .window)] {
@@ -2657,7 +2659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keepHistoryMenuItem?.state = HistoryStore.shared.isEnabled ? .on : .off
         highQualityMenuItem?.state = RecordingQuality.saved == .high ? .on : .off
         spotlightMenuItem?.title = "Camera Spotlight (\(SpotlightShortcut.combo.display))…"
-        quickChatHeaderItem?.title = PromptRouteConfig.isKingdomsEnabled ? "Both ⌘ to Pushkin" : "Both ⌘ to T3"
+        quickChatHeaderItem?.title = "Both ⌘ to \(ChatTarget.standard.summary)…"
         for mi in quickChatCaptureItems {
             mi.state = mi.representedObject as? String == QuickChat.captureMode.rawValue ? .on : .off
         }

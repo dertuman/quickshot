@@ -78,7 +78,7 @@ final class AutomationControl {
             reply(session.mark(label))
         case "context":
             // What a screenshot taken now would be of: the frontmost normal window, or the
-            // frontmost one of the named app. The same reading Send to T3 attaches.
+            // frontmost one of the named app. The same reading Send to Pushkin attaches.
             let wanted = (r["app"] as? String)?.lowercased()
             let windows = CaptureSession.onScreenAppWindows()
             guard let window = windows.first(where: { wanted == nil || $0.app.lowercased().contains(wanted!) }) else {

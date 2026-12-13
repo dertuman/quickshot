@@ -1,20 +1,9 @@
 import Foundation
 
-/// Single opt-in prompt routing switch shared with `scripts/door-push relay` and `kingdoms/scripts/kctl route-prompts`.
-/// Default is off (preserves existing T3 behaviour).
-enum PromptRouteConfig {
-    private static let onValues: Set<String> = ["1", "on", "true", "yes", "kingdoms", "pushkin"]
-
-    static var flagFilePath: String {
-        let env = ProcessInfo.processInfo.environment
-        if let explicit = env["KINGDOMS_ROUTE_PROMPTS_FILE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !explicit.isEmpty {
-            return (explicit as NSString).expandingTildeInPath
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/kingdoms/route-prompts").path
-    }
-
+/// Where QuickShot reaches the Kingdoms engine. Everything QuickShot sends goes to Pushkin there.
+///   KINGDOMS_URL, or KINGDOMS_PORT (default 4777) on 127.0.0.1
+///   KINGDOMS_BEARER_TOKEN / KINGDOMS_TOKEN when the engine asks for one
+enum KingdomsConfig {
     static var baseURL: String {
         let env = ProcessInfo.processInfo.environment
         if let explicit = env["KINGDOMS_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
@@ -38,33 +27,6 @@ enum PromptRouteConfig {
         if let t = env["KINGDOMS_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
         return nil
     }
-
-    static func status() -> (enabled: Bool, target: String, source: String, flagFile: String, baseURL: String) {
-        let env = ProcessInfo.processInfo.environment
-        let path = flagFilePath
-        let url = baseURL
-        if let raw = env["KINGDOMS_ROUTE_PROMPTS"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            let on = onValues.contains(raw.lowercased())
-            return (on, on ? "kingdoms" : "t3", "env", path, url)
-        }
-        if let content = try? String(contentsOfFile: path, encoding: .utf8) {
-            var value = ""
-            for line in content.split(whereSeparator: \.isNewline) {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if !trimmed.isEmpty && !trimmed.hasPrefix("#") {
-                    value = trimmed.lowercased()
-                    break
-                }
-            }
-            let on = onValues.contains(value)
-            return (on, on ? "kingdoms" : "t3", "file", path, url)
-        }
-        return (false, "t3", "default", path, url)
-    }
-
-    static var isKingdomsEnabled: Bool {
-        status().enabled
-    }
 }
 
 /// Sends QuickShot screenshots and prompts to Pushkin via the Kingdoms engine HTTP API:
@@ -80,8 +42,8 @@ enum KingdomsClient {
             text += "\n\nTaken in: \(context.summary)"
         }
         if let located, !located.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let project = T3Sender.project
-            let locator = T3Sender.locator
+            let project = PushkinSender.project
+            let locator = PushkinSender.locator
             let tool = locator.hasPrefix(project + "/") ? String(locator.dropFirst(project.count + 1)) : locator
             text += "\n\nWhere this is in the code, from `\(tool)` run on the screenshot. "
                 + "It is already done, so do not run it again. Check the file before relying on it.\n"
@@ -109,7 +71,7 @@ enum KingdomsClient {
         located: String? = nil,
         clientID: String? = nil
     ) -> [String: Any] {
-        let base = PromptRouteConfig.baseURL
+        let base = KingdomsConfig.baseURL
         let cid = makeClientID(clientID)
         let text = message(prompt: prompt, context: context, located: located)
         let bucket = (kingdom?.isEmpty == false) ? kingdom! : "general"
@@ -149,25 +111,16 @@ enum KingdomsClient {
         ]
     }
 
-    static func planT3Send(
-        imageURL: URL,
-        prompt: String,
-        context: ScreenContext? = nil,
-        located: String? = nil
-    ) -> [String: Any] {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = trimmed.isEmpty
-            ? "Screenshot"
-            : String(trimmed.split(separator: "\n").first ?? "Screenshot").prefix(80).description
-        let stdin = T3Sender.message(prompt: trimmed, image: imageURL, context: context, located: located)
-        return [
-            "ok": true,
-            "dryRun": true,
-            "route": "t3",
-            "cli": T3Sender.cli,
-            "args": ["thread", "start", "--json", "--title", title, T3Sender.project, "-"],
-            "stdin": stdin,
-        ]
+    /// Recent Pushkin chat threads, newest first. Empty when the engine is not reachable.
+    static func listThreads() -> [(id: String, kingdom: String?, title: String)] {
+        let res = request(urlString: "\(KingdomsConfig.baseURL)/chat/threads", method: "GET", body: nil, timeout: 1.5)
+        guard res.status == 200, let threads = res.json?["threads"] as? [[String: Any]] else { return [] }
+        return threads.compactMap { t in
+            guard let id = t["id"] as? String, !id.isEmpty else { return nil }
+            let kingdom = (t["kingdom"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let title = (t["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Chat"
+            return (id, kingdom, title)
+        }
     }
 
     static func send(
@@ -180,7 +133,7 @@ enum KingdomsClient {
         located: String? = nil,
         clientID: String? = nil
     ) -> (code: Int32, out: String, err: String) {
-        let base = PromptRouteConfig.baseURL
+        let base = KingdomsConfig.baseURL
         let bucket = (kingdom?.isEmpty == false) ? kingdom! : "general"
         let cid = makeClientID(clientID)
 
@@ -240,19 +193,30 @@ enum KingdomsClient {
         body: [String: Any],
         timeout: TimeInterval
     ) -> (status: Int, json: [String: Any]?, raw: String, error: String?) {
+        request(urlString: urlString, method: "POST", body: body, timeout: timeout)
+    }
+
+    private static func request(
+        urlString: String,
+        method: String,
+        body: [String: Any]?,
+        timeout: TimeInterval
+    ) -> (status: Int, json: [String: Any]?, raw: String, error: String?) {
         guard let url = URL(string: urlString) else {
             return (0, nil, "", "Invalid Kingdoms URL: \(urlString)")
         }
-        guard let payload = try? JSONSerialization.data(withJSONObject: body, options: []) else {
-            return (0, nil, "", "Could not encode JSON body")
-        }
         var req = URLRequest(url: url, timeoutInterval: timeout)
-        req.httpMethod = "POST"
-        req.httpBody = payload
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpMethod = method
+        if let body {
+            guard let payload = try? JSONSerialization.data(withJSONObject: body, options: []) else {
+                return (0, nil, "", "Could not encode JSON body")
+            }
+            req.httpBody = payload
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("QuickShot", forHTTPHeaderField: "User-Agent")
-        if let token = PromptRouteConfig.bearerToken {
+        if let token = KingdomsConfig.bearerToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(token, forHTTPHeaderField: "X-Kingdoms-Token")
         }
@@ -299,15 +263,7 @@ enum PromptRouteCLI {
     static func runIfRequested(arguments: [String]) -> Int32? {
         let args = Array(arguments.dropFirst())
         if args.contains("--route-status") {
-            let st = PromptRouteConfig.status()
-            let payload: [String: Any] = [
-                "ok": true,
-                "enabled": st.enabled,
-                "target": st.target,
-                "source": st.source,
-                "file": st.flagFile,
-                "url": st.baseURL,
-            ]
+            let payload: [String: Any] = ["ok": true, "target": "kingdoms", "url": KingdomsConfig.baseURL]
             print(KingdomsClient.encodeJSON(payload))
             return 0
         }
@@ -337,26 +293,12 @@ enum PromptRouteCLI {
         let clientID = value(of: "--client-id", in: args)
         let dryRun = args.contains("--dry-run")
         let locate = !args.contains("--no-locate")
-        let located = locate ? T3Sender.locate(image: imageURL, page: nil) : nil
+        let located = locate ? PushkinSender.locate(image: imageURL, page: nil) : nil
 
-        if PromptRouteConfig.isKingdomsEnabled {
-            if dryRun {
-                let plan = KingdomsClient.planSend(
-                    imageName: imageURL.lastPathComponent,
-                    imageByteCount: png.count,
-                    prompt: prompt,
-                    kingdom: kingdom,
-                    threadID: threadID,
-                    context: nil,
-                    located: located,
-                    clientID: clientID
-                )
-                print(KingdomsClient.encodeJSON(plan))
-                return 0
-            }
-            let res = KingdomsClient.send(
-                imageData: png,
+        if dryRun {
+            let plan = KingdomsClient.planSend(
                 imageName: imageURL.lastPathComponent,
+                imageByteCount: png.count,
                 prompt: prompt,
                 kingdom: kingdom,
                 threadID: threadID,
@@ -364,22 +306,19 @@ enum PromptRouteCLI {
                 located: located,
                 clientID: clientID
             )
-            if !res.out.isEmpty { print(res.out) }
-            if !res.err.isEmpty { fputs(res.err + "\n", stderr) }
-            return res.code
-        }
-
-        if dryRun {
-            let plan = KingdomsClient.planT3Send(imageURL: imageURL, prompt: prompt, context: nil, located: located)
             print(KingdomsClient.encodeJSON(plan))
             return 0
         }
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = trimmed.isEmpty
-            ? "Screenshot"
-            : String(trimmed.split(separator: "\n").first ?? "Screenshot").prefix(80).description
-        let msg = T3Sender.message(prompt: trimmed, image: imageURL, context: nil, located: located)
-        let res = T3Sender.run(T3Sender.cli, ["thread", "start", "--json", "--title", title, T3Sender.project, "-"], stdin: msg)
+        let res = KingdomsClient.send(
+            imageData: png,
+            imageName: imageURL.lastPathComponent,
+            prompt: prompt,
+            kingdom: kingdom,
+            threadID: threadID,
+            context: nil,
+            located: located,
+            clientID: clientID
+        )
         if !res.out.isEmpty { print(res.out) }
         if !res.err.isEmpty { fputs(res.err + "\n", stderr) }
         return res.code

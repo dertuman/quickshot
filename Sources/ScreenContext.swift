@@ -12,7 +12,7 @@ struct AppWindow {
 }
 
 /// What a screenshot shows: the app and window it was taken in and, when the app exposes it,
-/// the page or document open there. Sent along to T3 so the agent knows where to look.
+/// the page or document open there. Sent along to Pushkin so the agent knows where to look.
 struct ScreenContext {
     let app: String
     let title: String

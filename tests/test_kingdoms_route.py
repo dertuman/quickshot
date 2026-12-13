@@ -79,61 +79,26 @@ class KingdomsRouteTests(unittest.TestCase):
 
     def run_qs(self, args, env_extra=None):
         env = dict(os.environ)
-        for k in ("KINGDOMS_ROUTE_PROMPTS", "KINGDOMS_ROUTE_PROMPTS_FILE", "KINGDOMS_URL", "KINGDOMS_PORT", "KINGDOMS_BEARER_TOKEN", "KINGDOMS_TOKEN"):
+        for k in ("KINGDOMS_URL", "KINGDOMS_PORT", "KINGDOMS_BEARER_TOKEN", "KINGDOMS_TOKEN"):
             env.pop(k, None)
         if env_extra:
             env.update(env_extra)
         return subprocess.run([str(BIN), *args], env=env, capture_output=True, text=True, timeout=30)
 
-    def test_route_status_default_off_and_file_switch(self):
+    def test_route_status_is_always_kingdoms(self):
+        r = self.run_qs(["--route-status"], {"KINGDOMS_PORT": str(self.port), "KINGDOMS_ROUTE_PROMPTS": "off"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = json.loads(r.stdout)
+        self.assertEqual(st["target"], "kingdoms")
+        self.assertEqual(st["url"], f"http://127.0.0.1:{self.port}")
+
+    def test_dry_run_plans_kingdoms_send(self):
         with tempfile.TemporaryDirectory() as tmp:
-            flag = pathlib.Path(tmp) / "route-prompts"
-            r = self.run_qs(["--route-status"], {"KINGDOMS_ROUTE_PROMPTS_FILE": str(flag)})
-            self.assertEqual(r.returncode, 0, r.stderr)
-            st = json.loads(r.stdout)
-            self.assertFalse(st["enabled"])
-            self.assertEqual(st["target"], "t3")
-            self.assertEqual(st["source"], "default")
-
-            flag.write_text("# comment\non\n")
-            r = self.run_qs(["--route-status"], {"KINGDOMS_ROUTE_PROMPTS_FILE": str(flag), "KINGDOMS_PORT": str(self.port)})
-            self.assertEqual(r.returncode, 0, r.stderr)
-            st = json.loads(r.stdout)
-            self.assertTrue(st["enabled"])
-            self.assertEqual(st["target"], "kingdoms")
-            self.assertEqual(st["source"], "file")
-            self.assertEqual(st["url"], f"http://127.0.0.1:{self.port}")
-
-            r = self.run_qs(["--route-status"], {"KINGDOMS_ROUTE_PROMPTS_FILE": str(flag), "KINGDOMS_ROUTE_PROMPTS": "off"})
-            st = json.loads(r.stdout)
-            self.assertFalse(st["enabled"])
-            self.assertEqual(st["source"], "env")
-
-    def test_dry_run_t3_when_switch_off(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            flag = pathlib.Path(tmp) / "route-prompts"
-            img = pathlib.Path(tmp) / "shot.png"
-            img.write_bytes(TINY_PNG)
-            r = self.run_qs(
-                ["--send", "--image", str(img), "--prompt", "Fix spacing", "--dry-run", "--no-locate"],
-                {"KINGDOMS_ROUTE_PROMPTS_FILE": str(flag), "KINGDOMS_PORT": str(self.port)},
-            )
-            self.assertEqual(r.returncode, 0, r.stderr)
-            plan = json.loads(r.stdout)
-            self.assertEqual(plan["route"], "t3")
-            self.assertTrue(plan["dryRun"])
-            self.assertIn("Fix spacing", plan["stdin"])
-            self.assertEqual(MockKingdomsHandler.requests, [])
-
-    def test_dry_run_kingdoms_when_switch_on(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            flag = pathlib.Path(tmp) / "route-prompts"
-            flag.write_text("on\n")
             img = pathlib.Path(tmp) / "shot.png"
             img.write_bytes(TINY_PNG)
             r = self.run_qs(
                 ["--send", "--image", str(img), "--prompt", "Check button", "--kingdom", "ahorita", "--dry-run", "--no-locate"],
-                {"KINGDOMS_ROUTE_PROMPTS_FILE": str(flag), "KINGDOMS_PORT": str(self.port)},
+                {"KINGDOMS_PORT": str(self.port)},
             )
             self.assertEqual(r.returncode, 0, r.stderr)
             plan = json.loads(r.stdout)
@@ -148,8 +113,6 @@ class KingdomsRouteTests(unittest.TestCase):
 
     def test_live_send_uploads_attachment_and_posts_chat(self):
         with tempfile.TemporaryDirectory() as tmp:
-            flag = pathlib.Path(tmp) / "route-prompts"
-            flag.write_text("on\n")
             img = pathlib.Path(tmp) / "screen.png"
             img.write_bytes(TINY_PNG)
             r = self.run_qs(
@@ -158,7 +121,6 @@ class KingdomsRouteTests(unittest.TestCase):
                     "--kingdom", "voks", "--thread", "chat_1111111111111111", "--client-id", "qs-test-1", "--no-locate",
                 ],
                 {
-                    "KINGDOMS_ROUTE_PROMPTS_FILE": str(flag),
                     "KINGDOMS_URL": f"http://127.0.0.1:{self.port}",
                     "KINGDOMS_BEARER_TOKEN": "tok-test-secret-value-1234567890",
                 },
@@ -184,13 +146,11 @@ class KingdomsRouteTests(unittest.TestCase):
     def test_chat_failure_returns_nonzero_and_error(self):
         MockKingdomsHandler.fail_chat = True
         with tempfile.TemporaryDirectory() as tmp:
-            flag = pathlib.Path(tmp) / "route-prompts"
-            flag.write_text("on\n")
             img = pathlib.Path(tmp) / "screen.png"
             img.write_bytes(TINY_PNG)
             r = self.run_qs(
                 ["--send", "--image", str(img), "--prompt", "Fail test", "--no-locate"],
-                {"KINGDOMS_ROUTE_PROMPTS_FILE": str(flag), "KINGDOMS_URL": f"http://127.0.0.1:{self.port}"},
+                {"KINGDOMS_URL": f"http://127.0.0.1:{self.port}"},
             )
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("standby", r.stderr.lower())

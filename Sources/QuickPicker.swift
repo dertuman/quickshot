@@ -1,7 +1,8 @@
 import Cocoa
 
-/// After a both-⌘ screenshot, from the chip: a small panel to send it somewhere else. Type to filter,
-/// arrows to move, ↵ or click to send, ⌘D to make the highlighted target the default.
+/// Send to…: Pushkin in Home, Pushkin in a kingdom, or an existing Kingdoms chat. Type to filter,
+/// arrows to move, ↵ or click to choose, ⌘D to make the highlighted target the default.
+/// Opened from the send panel's Change (choose for this screenshot) or the menu bar (choose the default).
 final class QuickPicker: NSObject, NSTextFieldDelegate {
     private final class KeyPanel: NSPanel {
         var onKeyEquivalent: ((NSEvent) -> Bool)?
@@ -26,7 +27,7 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
             title.font = .systemFont(ofSize: 13)
             title.lineBreakMode = .byTruncatingTail
             var bits: [String] = []
-            if target.kind == .thread { bits.append(target.project) }
+            if target.kind == .thread || target.kingdom == nil { bits.append(target.place) }
             if isDefault { bits.append("Default") }
             detail.stringValue = bits.joined(separator: " · ")
             detail.font = .systemFont(ofSize: 11)
@@ -38,7 +39,7 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
             title.frame = NSRect(x: 12, y: 6, width: width - 36 - dw, height: 18)
             addSubview(title)
             addSubview(detail)
-            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
         }
         required init?(coder: NSCoder) { fatalError() }
 
@@ -53,6 +54,7 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
             detail.textColor = selected ? NSColor.white.withAlphaComponent(0.8) : .secondaryLabelColor
         }
         override func mouseEntered(with event: NSEvent) { onHover?() }
+        override func mouseMoved(with event: NSEvent) { onHover?() }
         override func mouseDown(with event: NSEvent) { onClick?() }
     }
 
@@ -65,32 +67,36 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
     private var list: NSView!
     private var rows: [Row] = []
     private var selection = 0
-    private var projects: [ChatTarget] = []
+    private var pushkin: [ChatTarget] = []
     private var threads: [ChatTarget] = []
     private var defaultTarget = ChatTarget.standard
     private var finished = false
+    /// Where the pointer was when the panel opened: rows under it only highlight once it moves,
+    /// so the list does not start on whatever happened to be under the pointer.
+    private var openMouse = NSPoint.zero
+    private var pointerMoved = false
 
     private let sentTo: ChatTarget?
+    private let choosingDefault: Bool
 
-    init(image: NSImage?, sentTo: ChatTarget? = nil, done: @escaping (ChatTarget?, NSRect?) -> Void) {
+    /// `sentTo` is the current choice and starts highlighted (Pushkin when nil).
+    /// `choosingDefault`: ↵ makes the target the default (the menu bar's Both ⌘ item).
+    init(image: NSImage?, sentTo: ChatTarget? = nil, choosingDefault: Bool = false,
+         done: @escaping (ChatTarget?, NSRect?) -> Void) {
         self.image = image
         self.sentTo = sentTo
+        self.choosingDefault = choosingDefault
         self.done = done
         super.init()
-        (projects, threads) = Catalog.load()
-        if defaultTarget.kind == .thread, !threads.contains(defaultTarget) { threads.insert(defaultTarget, at: 0) }
-        if defaultTarget.kind == .newThread, !projects.contains(defaultTarget) { projects.insert(defaultTarget, at: 0) }
+        (pushkin, threads) = Catalog.load()
+        for t in [defaultTarget, sentTo].compactMap({ $0 }) {
+            if t.kind == .thread, !threads.contains(t) { threads.insert(t, at: 0) }
+            if t.kind == .pushkin, !pushkin.contains(t) { pushkin.append(t) }
+        }
     }
 
-    func setImage(_ image: NSImage) {
-        guard let imageView, !finished else { return }
-        let keep = selection
-        imageView.image = image
-        rebuild()
-        select(keep)
-    }
-
-    func show() {
+    func show(above owner: NSWindow? = nil) {
+        openMouse = NSEvent.mouseLocation
         let w = Self.width
         let panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: 400),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -128,7 +134,9 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
         field.delegate = self
 
         list = NSView()
-        let hint = NSTextField(labelWithString: "↵ send    ⌘D make default    esc cancel")
+        let hint = NSTextField(labelWithString: choosingDefault
+            ? "↵ make default    esc cancel"
+            : "↵ choose    ⌘D make default    esc cancel")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         hint.tag = 7
@@ -139,9 +147,13 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
         rebuild()
 
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
+        let screen = owner?.screen ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
         let f = screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x: f.midX - w / 2, y: f.midY - panel.frame.height / 2 + f.height * 0.08))
+        if let owner {
+            panel.setFrameOrigin(NSPoint(x: owner.frame.midX - w / 2, y: min(owner.frame.maxY, f.maxY) - panel.frame.height))
+        } else {
+            panel.setFrameOrigin(NSPoint(x: f.midX - w / 2, y: f.midY - panel.frame.height / 2 + f.height * 0.08))
+        }
         NSApp.activate(ignoringOtherApps: true)
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
@@ -157,12 +169,12 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
     private var candidates: [(section: String, items: [ChatTarget])] {
         let q = field?.stringValue.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
         if q.isEmpty {
-            return [("New thread in", Array(projects.prefix(4))), ("Add to", Array(threads.prefix(6)))]
+            return [("New chat", Array(pushkin.prefix(4))), ("Add to", Array(threads.prefix(6)))]
         }
         let match: (ChatTarget) -> Bool = { t in
-            t.label.lowercased().contains(q) || t.project.lowercased().contains(q)
+            t.label.lowercased().contains(q) || t.place.lowercased().contains(q)
         }
-        return [("New thread in", Array(projects.filter(match).prefix(3))),
+        return [("New chat", Array(pushkin.filter(match).prefix(3))),
                 ("Add to", Array(threads.filter(match).prefix(7)))]
     }
 
@@ -181,7 +193,12 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
             for t in items {
                 let row = Row(target: t, isDefault: t == defaultTarget, width: w - 16)
                 let index = rows.count
-                row.onHover = { [weak self] in self?.select(index) }
+                row.onHover = { [weak self] in
+                    guard let self else { return }
+                    let m = NSEvent.mouseLocation
+                    if !self.pointerMoved { self.pointerMoved = hypot(m.x - self.openMouse.x, m.y - self.openMouse.y) > 4 }
+                    if self.pointerMoved { self.select(index) }
+                }
                 row.onClick = { [weak self] in self?.choose(index) }
                 rows.append(row)
                 views.append((row, 30))
@@ -218,8 +235,9 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
         field.frame = NSRect(x: 16, y: hintH + listHeight + pad, width: w - 32, height: 24)
         imageView.frame = NSRect(x: 12, y: total - 12 - imageH, width: w - 24, height: imageH)
 
-        // Start on the first target the screenshot is not already in.
-        select(rows.firstIndex { $0.target != sentTo } ?? 0)
+        // Start on the current choice (Pushkin unless something else was picked).
+        let current = sentTo ?? .pushkin
+        select(rows.firstIndex { $0.target == current } ?? 0)
     }
 
     private func select(_ i: Int) {
@@ -258,6 +276,7 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
 
     private func choose(_ i: Int) {
         guard rows.indices.contains(i) else { return }
+        if choosingDefault { ChatTarget.standard = rows[i].target }
         finish(rows[i].target)
     }
 
@@ -276,117 +295,5 @@ final class QuickPicker: NSObject, NSTextFieldDelegate {
         panel.orderOut(nil)
         self.panel = nil
         done(target, from)
-    }
-}
-
-/// Bottom right after a both-⌘ screenshot: where it went. One click target: opens the picker to
-/// send it elsewhere or change the default. Fades out after a few seconds unless hovered.
-final class SentChip: NSObject {
-    private final class ChipView: NSVisualEffectView {
-        var onClick: (() -> Void)?
-        var onHover: ((Bool) -> Void)?
-        override func mouseDown(with event: NSEvent) { onClick?() }
-        override func mouseEntered(with event: NSEvent) { onHover?(true) }
-        override func mouseExited(with event: NSEvent) { onHover?(false) }
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    }
-
-    private let image: NSImage
-    private let target: ChatTarget
-    private let onClick: (NSRect) -> Void
-    private var panel: NSPanel?
-    private var thumb: NSImageView?
-    private var hovering = false
-    private var timer: Timer?
-
-    init(image: NSImage, target: ChatTarget, onClick: @escaping (NSRect) -> Void) {
-        self.image = image
-        self.target = target
-        self.onClick = onClick
-    }
-
-    func show() {
-        let w: CGFloat = 280, h: CGFloat = 56
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let v = ChipView(frame: NSRect(x: 0, y: 0, width: w, height: h))
-        v.material = .popover
-        v.blendingMode = .behindWindow
-        v.state = .active
-        v.wantsLayer = true
-        v.layer?.cornerRadius = 12
-        v.layer?.masksToBounds = true
-        v.onClick = { [weak self] in self?.click() }
-        v.onHover = { [weak self] inside in self?.hovering = inside; if !inside { self?.armTimer(3) } }
-        v.addTrackingArea(NSTrackingArea(rect: v.bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: v))
-
-        let t = NSImageView(frame: NSRect(x: 10, y: 8, width: 56, height: 40))
-        t.image = image
-        t.imageScaling = .scaleProportionallyUpOrDown
-        t.wantsLayer = true
-        t.layer?.cornerRadius = 4
-        t.layer?.masksToBounds = true
-
-        let title = NSTextField(labelWithString: target.label)
-        title.font = .systemFont(ofSize: 13, weight: .medium)
-        title.lineBreakMode = .byTruncatingTail
-        title.frame = NSRect(x: 76, y: 28, width: w - 88, height: 18)
-        let sub = NSTextField(labelWithString: (target.kind == .newThread ? "New thread" : target.project) + " · Change")
-        sub.font = .systemFont(ofSize: 11)
-        sub.textColor = .secondaryLabelColor
-        sub.lineBreakMode = .byTruncatingTail
-        sub.frame = NSRect(x: 76, y: 10, width: w - 88, height: 16)
-        for s in [t, title, sub] { v.addSubview(s) }
-        panel.contentView = v
-
-        let screen = NSScreen.main ?? NSScreen.screens[0]
-        let f = screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x: f.maxX - w - 16, y: f.minY + 16))
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
-            panel.animator().alphaValue = 1
-        }
-        self.panel = panel
-        self.thumb = t
-        armTimer(6)
-    }
-
-    private func armTimer(_ seconds: TimeInterval) {
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
-            guard let self, !self.hovering else { return }
-            self.fadeOut()
-        }
-    }
-
-    func click() {
-        guard let panel, let thumb else { return }
-        let from = panel.convertToScreen(thumb.frame)
-        close()
-        onClick(from)
-    }
-
-    private func fadeOut() {
-        guard let panel else { return }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.25
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in self?.close() })
-    }
-
-    func close() {
-        timer?.invalidate()
-        panel?.orderOut(nil)
-        panel = nil
     }
 }
