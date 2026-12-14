@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=1920,height=1080">
+<script src="assets/gsap.min.js"></script>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#100e0c;color:#f8f3eb;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+#main{position:relative;width:1920px;height:1080px;overflow:hidden;background:radial-gradient(ellipse at 15% 0%,#362116 0%,#17120f 41%,#100e0c 84%)}
+.scene{position:absolute;inset:0;overflow:hidden}.head{position:absolute;left:160px;right:160px;top:24px;display:flex;align-items:end;justify-content:space-between;height:112px}.wordmark{display:flex;align-items:center;gap:10px;font-size:23px;font-weight:750;letter-spacing:-.5px;color:#e5cab5}.wordmark:before{content:"";width:31px;height:31px;background:url(assets/logo.svg) center/contain no-repeat;display:inline-block}h1{font-size:59px;letter-spacing:-2.9px;line-height:1.05;margin:6px 0 0;font-weight:780}.accent{color:#ee9865}
+.right{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:10px;padding-bottom:3px}.keys{display:flex;align-items:center;gap:8px;font-size:25px;font-weight:670;color:#e4d4c6;white-space:nowrap}.key{min-width:52px;padding:9px 14px;background:linear-gradient(#423a34,#2c2621);border:1px solid #766151;border-bottom-width:3px;border-radius:10px;font-size:27px;text-align:center;color:#fff;font-weight:700}
+.note{font-size:21px;color:#b6aaa0;letter-spacing:-.25px;white-space:nowrap}
+.shell{position:absolute;left:160px;top:157px;width:1600px;height:900px;border-radius:15px;overflow:hidden;box-shadow:0 12px 55px #0008;outline:1px solid #ffffff1b;background:#16201b}
+video.shell{object-fit:cover;display:block;z-index:2}
+.pill{display:inline-flex;align-items:center;gap:9px;color:#f0ddc7;font-size:24px;font-weight:670}.rec{width:13px;height:13px;border-radius:50%;background:#f64f4b}
+#end .left{position:absolute;left:160px;top:269px;width:640px}
+#end .left img{width:106px;height:106px;margin-bottom:22px}
+#end h1{font-size:114px;letter-spacing:-7px;margin:0}
+#end p{font-size:34px;color:#d9c8bb;letter-spacing:-1px;margin:17px 0 44px}
+#end a{color:#f7a772;font-size:30px;font-weight:700;text-decoration:none;letter-spacing:-.4px}
+#end .photo{position:absolute;left:850px;top:245px;width:910px;height:512px;overflow:hidden;border-radius:14px;outline:1px solid #ffffff22;box-shadow:0 15px 48px #0009}
+#end .photo img{width:100%;height:100%;object-fit:cover}
+#end .label{position:absolute;left:850px;top:782px;font-size:23px;color:#b9aa9e}
+</style></head>
+<body><main id="main" data-composition-id="main" data-start="0" data-duration="24" data-width="1920" data-height="1080" data-fps="60">
+<section id="snap" class="scene clip" data-start="0" data-duration="7.5" data-track-index="1">
+<div class="head"><div><div class="wordmark">QuickShot</div><h1>Snap. Point. Paste<span class="accent">.</span></h1></div>
+<div class="right">
+<div id="k1" class="keys"><span class="key">fn</span> + <span class="key">⌃</span></div><div id="n1" class="note">Freeze every monitor</div>
+<div id="k2" class="keys" style="position:absolute;right:0;top:24px;opacity:0"><span class="key">A</span><span class="key">B</span></div><div id="n2" class="note" style="position:absolute;right:0;bottom:3px;opacity:0">Arrow · Line · Box</div>
+<div id="k3" class="keys" style="position:absolute;right:0;top:24px;opacity:0"><span class="key">Space</span></div><div id="n3" class="note" style="position:absolute;right:0;bottom:3px;opacity:0">History · T / Both ⌘ to T3</div>
+</div></div>
+
+</section>
+<section id="record" class="scene clip" data-start="7.5" data-duration="6.8" data-track-index="1">
+<div class="head"><div><div class="wordmark">QuickShot</div><h1>Record. No OBS<span class="accent">.</span></h1></div>
+<div class="right"><div class="keys"><span class="key">R</span><span class="pill"><span class="rec"></span> 60 fps · H.264 / HEVC</span></div><div class="note">48 kHz mic + Mac audio</div></div></div>
+</section>
+<section id="export" class="scene clip" data-start="14.3" data-duration="3.4" data-track-index="1">
+<div class="head"><div><div class="wordmark">QuickShot</div><h1>Just the region you picked<span class="accent">.</span></h1></div>
+<div class="right"><div class="keys">60 fps MP4 <span class="accent">·</span> High Quality</div><div id="mp4note" class="note">Manual stop copies MP4</div><div id="camnote" class="note" style="position:absolute;right:0;bottom:3px;opacity:0">Camera bubble · Right ⌥ spotlight</div></div></div>
+</section>
+<section id="guides" class="scene clip" data-start="17.7" data-duration="3.5" data-track-index="1">
+<div class="head"><div><div class="wordmark">QuickShot</div><h1>Frame it for anywhere<span class="accent">.</span></h1></div>
+<div class="right"><div class="keys">16:9 · 9:16 · 1:1 · 4:5</div><div class="note"><span style="color:#f8f3eb;font-weight:700">G</span> · Thirds + Shorts/Reels guides</div></div></div>
+</section>
+<section id="end" class="scene clip" data-start="21.2" data-duration="2.8" data-track-index="1">
+<div class="left"><img src="assets/logo.svg"><h1>QuickShot<span class="accent">.</span></h1><p>Free. Local. Open source.</p><a>github.com/dertuman/quickshot</a></div>
+<div class="photo"><img src="assets/annotated.jpg" alt="Actual screenshot selection with QuickShot annotation"></div><div class="label">Screenshots + screen recording, one Mac shortcut.</div></section>
+
+<video id="snapv" class="clip shell" data-start="0" data-duration="7.5" data-track-index="2" src="assets/snap.mp4" muted playsinline></video>
+<video id="recordv" class="clip shell" data-start="7.5" data-duration="6.8" data-track-index="2" src="assets/record-ui.mp4" muted playsinline></video>
+<video id="exportv" class="clip shell" data-start="14.3" data-duration="3.4" data-track-index="2" src="assets/record-export.mp4" muted playsinline></video>
+<video id="guidesv" class="clip shell" data-start="17.7" data-duration="3.5" data-track-index="2" src="assets/guides.mp4" muted playsinline></video>
+</main><script>
+window.__timelines=window.__timelines||{};
+const tl=gsap.timeline({paused:true});
+tl.to('#k1,#n1',{opacity:0,duration:.12},1.14).to('#k2,#n2',{opacity:1,duration:.16},1.26);
+tl.to('#k2,#n2',{opacity:0,duration:.12},4.02).to('#k3,#n3',{opacity:1,duration:.16},4.14);
+tl.to('#mp4note',{opacity:0,duration:.12},15.95).to('#camnote',{opacity:1,duration:.16},16.07);
+tl.fromTo('#end .left',{x:-15,opacity:0},{x:0,opacity:1,duration:.28,ease:'power2.out'},21.2);
+tl.fromTo('#end .photo,#end .label',{x:22,opacity:0},{x:0,opacity:1,duration:.3,ease:'power2.out'},21.2);
+tl.to({}, {duration:.01},23.99);window.__timelines.main=tl;
+</script></body></html>

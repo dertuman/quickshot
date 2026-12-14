@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1080,height=1080">
+<script src="assets/gsap.min.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0b0c10;color:#f6f6f7;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+#root{position:relative;width:1080px;height:1080px;background:radial-gradient(ellipse at 50% 0%,#261316 0%,#0d0e13 55%,#090a0d 100%);overflow:hidden}
+.scene{position:absolute;inset:0;z-index:1}
+.top{position:absolute;top:64px;left:56px;right:56px;display:flex;align-items:center;justify-content:center;gap:18px}
+.top h1{font-size:60px;line-height:1.05;letter-spacing:-2.8px;margin:0;font-weight:750;color:#fbfbfc;text-align:center}
+.stage{position:absolute;left:56px;top:176px;width:968px;height:744px;border-radius:22px;overflow:hidden;border:1px solid rgba(255,255,255,.10);box-shadow:0 24px 70px rgba(0,0,0,.7);background:#0f1116;z-index:2}
+.stage-video{position:absolute;left:56px;top:176px;width:968px;height:744px;border-radius:22px;border:1px solid rgba(255,255,255,.10);box-shadow:0 24px 70px rgba(0,0,0,.7);object-fit:cover;background:#0f1116;z-index:2;display:block}
+.stage-video.contain{object-fit:contain}
+.overlay-stage{position:absolute;left:56px;top:176px;width:968px;height:744px;border-radius:22px;overflow:hidden;z-index:4;pointer-events:none}
+
+/* Scene 1: Freeze + Drag + Annotate + Flash */
+#s1-still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+#s1-box{position:absolute;left:286px;top:76px;width:440px;height:560px;border:2.5px solid #ff453a;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.52);opacity:0}
+.corner{position:absolute;width:12px;height:12px;background:#ff453a;border:2px solid #fff;border-radius:3px}
+.c1{left:-6px;top:-6px}.c2{right:-6px;top:-6px}.c3{left:-6px;bottom:-6px}.c4{right:-6px;bottom:-6px}
+#s1-rect{position:absolute;left:36px;top:185px;width:368px;height:166px;border:4px solid #ff453a;border-radius:10px;opacity:0}
+#s1-arrow{position:absolute;right:48px;bottom:86px;width:130px;height:130px;overflow:visible;filter:drop-shadow(0 4px 10px rgba(0,0,0,.7));opacity:0}
+#s1-bar{position:absolute;left:50%;bottom:-58px;display:flex;align-items:center;gap:8px;background:rgba(22,24,30,.95);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:8px 14px;white-space:nowrap;box-shadow:0 12px 30px rgba(0,0,0,.6);opacity:0}
+#s1-bar span{font-size:16px;font-weight:600;color:#cfd4de;padding:5px 10px;border-radius:7px}
+#s1-bar span.active{background:rgba(255,69,58,.24);color:#ff867e}
+#s1-bar span.primary{background:#ff453a;color:#fff}
+#s1-flash{position:absolute;inset:0;background:#fff;opacity:0}
+#s1-copied{position:absolute;left:50%;top:50%;background:rgba(16,18,24,.94);border:1px solid rgba(76,217,139,.5);color:#fff;font-size:24px;font-weight:700;padding:14px 26px;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.65);opacity:0}
+#s1-copied i{color:#4cd98b;font-style:normal;margin-right:8px}
+
+/* Scene 2: Aspect Ratio Snapping + Real Shorts Guides */
+#s2-frame{position:absolute;left:50%;top:50%;width:832px;height:468px;border:2.5px solid #ff453a;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.58);opacity:0}
+.g-line{position:absolute;background:rgba(255,255,255,.45);box-shadow:0 0 2px rgba(0,0,0,.5)}
+.gv1{top:0;bottom:0;left:33.33%;width:1px}.gv2{top:0;bottom:0;left:66.66%;width:1px}
+.gh1{left:0;right:0;top:33.33%;height:1px}.gh2{left:0;right:0;top:66.66%;height:1px}
+#shorts-zones{position:absolute;inset:0;opacity:0}
+.sz-top{position:absolute;left:0;right:0;top:0;height:10%;background:rgba(0,0,0,.42);border-bottom:1px solid rgba(255,255,255,.42)}
+.sz-bot{position:absolute;left:0;right:0;bottom:0;height:24%;background:rgba(0,0,0,.42);border-top:1px solid rgba(255,255,255,.42)}
+.sz-right{position:absolute;right:0;bottom:24%;width:15%;height:36%;background:rgba(0,0,0,.42);border-left:1px solid rgba(255,255,255,.42);border-top:1px solid rgba(255,255,255,.42)}
+.sz-label{position:absolute;left:12px;bottom:10px;font-size:14px;font-weight:650;letter-spacing:.3px;color:rgba(255,255,255,.78)}
+.ratio-pill{position:absolute;left:14px;top:14px;background:rgba(16,18,24,.92);border:1px solid rgba(255,69,58,.5);color:#fff;font-size:18px;font-weight:700;padding:7px 14px;border-radius:9px;white-space:nowrap;opacity:0}
+
+/* Scene 3: 60 fps Recording + Live Audio HUD */
+#s3-rec-border{position:absolute;inset:12px;border:2.5px solid #ff453a;border-radius:14px;opacity:0}
+#s3-hud{position:absolute;left:50%;bottom:26px;display:flex;align-items:center;gap:18px;background:rgba(16,18,24,.94);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px 22px;box-shadow:0 14px 36px rgba(0,0,0,.65);opacity:0;white-space:nowrap}
+.rec-dot{width:12px;height:12px;border-radius:50%;background:#ff453a;box-shadow:0 0 12px rgba(255,69,58,.85);display:inline-block}
+.rec-time{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff}
+.meter-grp{display:flex;align-items:center;gap:8px;font-size:17px;font-weight:600;color:#cfd4de}
+.meters{display:flex;gap:3px;align-items:center;height:20px}.meters i{width:4px;height:18px;border-radius:3px;background:#4cd98b;display:block}
+.stop-btn{background:#ff453a;color:#fff;font-size:17px;font-weight:700;padding:6px 14px;border-radius:8px}
+#s3-saved{position:absolute;left:50%;bottom:26px;display:flex;align-items:center;gap:10px;background:rgba(16,18,24,.95);border:1px solid rgba(76,217,139,.55);color:#fff;font-size:21px;font-weight:700;padding:13px 24px;border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.65);opacity:0;white-space:nowrap}
+#s3-saved i{color:#4cd98b;font-style:normal}
+
+/* Minimal single bottom hint */
+.hint{position:absolute;left:56px;right:56px;bottom:52px;display:flex;align-items:center;justify-content:center;gap:14px;font-size:22px;color:#aeb4c0;font-weight:500}
+.k{background:#22252d;border:1px solid rgba(255,255,255,.11);padding:7px 14px;border-radius:9px;color:#fff;font-weight:650;font-size:20px;box-shadow:0 2px 0 #08090a}
+.k.red{background:#ff453a;border-color:#ff726a;box-shadow:0 2px 0 #8a1710}
+.sep{color:#5e6472}
+
+/* End Card */
+.end{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center}
+.end img{width:156px;height:156px;margin-bottom:30px;border-radius:34px;box-shadow:0 22px 60px rgba(255,69,58,.32)}
+.end h1{font-size:88px;margin:0;letter-spacing:-4.2px;font-weight:750}
+.end p{font-size:32px;color:#bfc4ce;line-height:1.4;margin:20px 0 40px}
+.end .link{font-size:28px;background:#20232b;border:1px solid rgba(255,69,58,.42);border-radius:14px;padding:19px 32px;color:#fff;font-weight:650;letter-spacing:-.3px}
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="20" data-width="1080" data-height="1080" data-fps="30">
+
+  <section id="s1" class="scene clip" data-start="0" data-duration="5.5" data-track-index="1">
+    <div class="top"><h1>Freeze. Annotate. Paste.</h1></div>
+    <div class="hint"><span class="k red">fn + ⌃</span><span class="sep">→</span><span>Drag</span><span class="sep">→</span><span class="k">Space</span></div>
+  </section>
+
+  <section id="s2" class="scene clip" data-start="5.5" data-duration="6" data-track-index="1">
+    <div class="top"><h1>Snap to any format.</h1></div>
+    <div class="hint"><span>16:9</span><span class="sep">·</span><span>9:16</span><span class="sep">·</span><span>1:1</span><span class="sep">·</span><span>4:5</span><span class="sep">·</span><span class="k">G</span><span>Guides</span></div>
+  </section>
+
+  <section id="s3" class="scene clip" data-start="11.5" data-duration="5" data-track-index="1">
+    <div class="top"><h1>Record 60 fps. No OBS.</h1></div>
+    <div class="hint"><span>60 fps H.264 / HEVC</span><span class="sep">·</span><span>48 kHz Mic + Mac audio</span><span class="sep">·</span><span>Instant MP4</span></div>
+  </section>
+
+  <section id="s4" class="scene clip end" data-start="16.5" data-duration="3.5" data-track-index="1">
+    <img src="assets/logo.svg" alt="QuickShot">
+    <h1>QuickShot.</h1>
+    <p>The Mac OBS killer.<br>Free forever. MIT open source.</p>
+    <div class="link">github.com/dertuman/quickshot</div>
+  </section>
+
+  <video id="v1" class="stage-video clip" src="assets/clip-s1.mp4" muted playsinline data-start="0" data-duration="5.5" data-track-index="2" data-media-start="0"></video>
+  <video id="v2" class="stage-video clip" src="assets/clip-s2.mp4" muted playsinline data-start="5.5" data-duration="6" data-track-index="2" data-media-start="0"></video>
+  <video id="v3" class="stage-video contain clip" src="assets/clip-s3.mp4" muted playsinline data-start="11.5" data-duration="5" data-track-index="2" data-media-start="0"></video>
+
+  <!-- Scene 1 visual overlay: freeze + drag selection + arrow + box + flash -->
+  <div id="ov1" class="overlay-stage">
+    <img id="s1-still" src="assets/s1-freeze.jpg" alt="">
+    <div id="s1-box">
+      <i class="corner c1"></i><i class="corner c2"></i><i class="corner c3"></i><i class="corner c4"></i>
+      <div id="s1-rect"></div>
+      <svg id="s1-arrow" viewBox="0 0 130 130">
+        <path d="M114 16 L24 104 M24 104 L36 60 M24 104 L68 92" fill="none" stroke="#ff453a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div id="s1-bar">
+        <span class="active">Arrow</span><span>Box</span><span>Record</span><span class="primary">Copy</span>
+      </div>
+    </div>
+    <div id="s1-flash"></div>
+    <div id="s1-copied"><i>✓</i>Copied to clipboard</div>
+  </div>
+
+  <!-- Scene 2 visual overlay: 16:9 -> 9:16 Shorts guides -> 1:1 -->
+  <div id="ov2" class="overlay-stage">
+    <div id="s2-frame">
+      <i class="corner c1"></i><i class="corner c2"></i><i class="corner c3"></i><i class="corner c4"></i>
+      <div class="g-line gv1"></div><div class="g-line gv2"></div>
+      <div class="g-line gh1"></div><div class="g-line gh2"></div>
+      <div id="shorts-zones">
+        <div class="sz-top"></div>
+        <div class="sz-right"></div>
+        <div class="sz-bot"><span class="sz-label">Shorts / Reels safe zone</span></div>
+      </div>
+      <div id="rp-169" class="ratio-pill">16:9 · 1920 x 1080</div>
+      <div id="rp-916" class="ratio-pill">9:16 · 1080 x 1920</div>
+      <div id="rp-11" class="ratio-pill">1:1 · 1080 x 1080</div>
+    </div>
+  </div>
+
+  <!-- Scene 3 visual overlay: red recording border + live mic/system HUD -> MP4 copied -->
+  <div id="ov3" class="overlay-stage">
+    <div id="s3-rec-border"></div>
+    <div id="s3-hud">
+      <i class="rec-dot"></i>
+      <span class="rec-time">60 fps</span>
+      <span class="meter-grp"><span class="meters m1"><i></i><i></i><i></i><i></i></span> Mic</span>
+      <span class="meter-grp"><span class="meters m2"><i></i><i></i><i></i><i></i></span> Mac</span>
+      <span class="stop-btn">Stop</span>
+    </div>
+    <div id="s3-saved"><i>✓</i>MP4 ready on clipboard</div>
+  </div>
+
+</div>
+<script>
+window.__timelines = window.__timelines || {};
+const tl = gsap.timeline({ paused: true });
+
+// Clean headline + hint entrances
+for (const [id, vid, start] of [['s1', 'v1', 0], ['s2', 'v2', 5.5], ['s3', 'v3', 11.5], ['s4', null, 16.5]]) {
+  if (id !== 's4') {
+    tl.fromTo('#' + id + ' h1', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.36, ease: 'power3.out' }, start);
+    tl.fromTo('#' + vid, { scale: 0.985, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.38, ease: 'power3.out' }, start + 0.06);
+    tl.fromTo('#' + id + ' .hint', { y: 10, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: 'power2.out' }, start + 0.22);
+  } else {
+    tl.fromTo('#s4 img', { scale: 0.88, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.4, ease: 'back.out(1.4)' }, start);
+    tl.fromTo('#s4 h1', { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.36, ease: 'power3.out' }, start + 0.12);
+    tl.fromTo('#s4 p', { y: 12, opacity: 0 }, { y: 0, opacity: 1, duration: 0.34, ease: 'power2.out' }, start + 0.24);
+    tl.fromTo('#s4 .link', { y: 12, opacity: 0 }, { y: 0, opacity: 1, duration: 0.34, ease: 'power2.out' }, start + 0.36);
+  }
+}
+
+// Scene 1: Live -> Freeze at 0.7s -> Drag selection -> Box + Arrow -> Toolbar -> Flash + Copied
+tl.set('#s1-still', { opacity: 1 }, 0.7);
+tl.fromTo('#s1-box', { opacity: 0, width: 80, height: 80 }, { opacity: 1, width: 440, height: 560, duration: 0.55, ease: 'power3.out' }, 0.8);
+tl.fromTo('#s1-bar', { xPercent: -50, y: 8, opacity: 0 }, { xPercent: -50, y: 0, opacity: 1, duration: 0.25, ease: 'power2.out' }, 1.4);
+tl.fromTo('#s1-rect', { scale: 0.92, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.32, ease: 'power2.out' }, 1.85);
+tl.fromTo('#s1-arrow', { scale: 0.65, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.35, ease: 'back.out(1.6)' }, 2.55);
+tl.fromTo('#s1-flash', { opacity: 0 }, { opacity: 0.75, duration: 0.08, ease: 'power1.out' }, 3.9);
+tl.to('#s1-flash', { opacity: 0, duration: 0.28, ease: 'power2.out' }, 3.98);
+tl.fromTo('#s1-copied', { xPercent: -50, yPercent: -50, scale: 0.9, opacity: 0 }, { xPercent: -50, yPercent: -50, scale: 1, opacity: 1, duration: 0.24, ease: 'back.out(1.4)' }, 4.1);
+tl.to('#ov1', { opacity: 0, duration: 0.01 }, 5.49);
+
+// Scene 2: 16:9 -> 9:16 with Shorts safe zones -> 1:1
+tl.fromTo('#s2-frame', { xPercent: -50, yPercent: -50, opacity: 0, scale: 0.96 }, { xPercent: -50, yPercent: -50, opacity: 1, scale: 1, duration: 0.32, ease: 'power3.out' }, 5.7);
+tl.fromTo('#rp-169', { opacity: 0 }, { opacity: 1, duration: 0.2 }, 5.85);
+
+// Morph to 9:16 + show real Shorts safe zones
+tl.to('#rp-169', { opacity: 0, duration: 0.15 }, 7.35);
+tl.to('#s2-frame', { width: 376, height: 668, duration: 0.52, ease: 'power3.inOut' }, 7.45);
+tl.fromTo('#shorts-zones', { opacity: 0 }, { opacity: 1, duration: 0.3, ease: 'power2.out' }, 7.8);
+tl.fromTo('#rp-916', { opacity: 0 }, { opacity: 1, duration: 0.2 }, 7.85);
+
+// Morph to 1:1 square
+tl.to('#shorts-zones', { opacity: 0, duration: 0.2 }, 9.55);
+tl.to('#rp-916', { opacity: 0, duration: 0.15 }, 9.55);
+tl.to('#s2-frame', { width: 632, height: 632, duration: 0.48, ease: 'power3.inOut' }, 9.65);
+tl.fromTo('#rp-11', { opacity: 0 }, { opacity: 1, duration: 0.2 }, 10.0);
+tl.to('#ov2', { opacity: 0, duration: 0.01 }, 11.49);
+
+// Scene 3: Red recording frame + live audio HUD -> MP4 ready on clipboard
+tl.fromTo('#s3-rec-border', { opacity: 0 }, { opacity: 1, duration: 0.25 }, 11.7);
+tl.fromTo('#s3-hud', { xPercent: -50, y: 14, opacity: 0 }, { xPercent: -50, y: 0, opacity: 1, duration: 0.3, ease: 'power2.out' }, 11.8);
+tl.to('.m1 i', { scaleY: 0.3, stagger: 0.08, repeat: 12, yoyo: true, duration: 0.22 }, 12.0);
+tl.to('.m2 i', { scaleY: 0.35, stagger: 0.1, repeat: 12, yoyo: true, duration: 0.2 }, 12.1);
+tl.to('#s3-hud', { opacity: 0, y: 8, duration: 0.2 }, 14.9);
+tl.to('#s3-rec-border', { opacity: 0, duration: 0.2 }, 14.9);
+tl.fromTo('#s3-saved', { xPercent: -50, y: 12, opacity: 0 }, { xPercent: -50, y: 0, opacity: 1, duration: 0.26, ease: 'back.out(1.4)' }, 15.1);
+tl.to('#ov3', { opacity: 0, duration: 0.01 }, 16.49);
+
+tl.to({}, { duration: 0.01 }, 19.99);
+window.__timelines.main = tl;
+</script>
+</body>
+</html>

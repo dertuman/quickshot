@@ -1,0 +1,24 @@
+{
+  "duration" : 3.32060706615448,
+  "markers" : [
+
+  ],
+  "ok" : true,
+  "path" : "\/Users\/alexandertalaverakarslake\/Documents\/GitHub\/quickshot\/videos\/x-launch\/assets\/portrait-recording.mp4",
+  "state" : "finished",
+  "stats" : {
+    "audio" : {
+
+    },
+    "codec" : "avc1",
+    "dropped_busy" : 0,
+    "frames" : 50,
+    "held" : 11,
+    "idle" : 348,
+    "mbps" : 1.8431999999999999,
+    "micMode" : "standard",
+    "paced" : 7,
+    "quality" : "standard",
+    "written" : 43
+  }
+}

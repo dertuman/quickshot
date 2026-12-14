@@ -1,0 +1,5 @@
+I got tired of opening OBS for a 10 second clip. So I built QuickShot for Mac.
+
+fn + Ctrl, drag, annotate, copy or record at 60 fps with mic + Mac audio. Send screenshots straight to your AI agents, too.
+
+Free and open source: github.com/dertuman/quickshot
