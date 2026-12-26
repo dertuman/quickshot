@@ -20,7 +20,7 @@ enum QuickChat {
             return
         }
         guard CGPreflightScreenCaptureAccess() else {
-            CGRequestScreenCaptureAccess()
+            notice("Allow Screen Recording for QuickShot in System Settings.")
             completion?(.failure(ControlError("Grant QuickShot Screen Recording permission in System Settings, then relaunch it")))
             return
         }
@@ -28,18 +28,18 @@ enum QuickChat {
         captureSelected { image in
             defer { busy = false }
             guard let image, let png = pngData(image) else {
-                NSSound.beep()
+                notice("QuickShot couldn’t capture the screen.")
                 completion?(.failure(ControlError("Failed to capture screenshot")))
                 return
             }
             HistoryStore.shared.saveImage(png)
             HistoryWindowController.shared?.reload()
-            deliverToKingdoms(png, interactive: completion == nil, completion: completion)
+            deliverToKingdoms(png, completion: completion)
         }
     }
 
     // Publish before activating the app. A cold renderer can pick up the same file on mount.
-    private static func deliverToKingdoms(_ png: Data, interactive: Bool, completion: ((Result<String, Error>) -> Void)?) {
+    private static func deliverToKingdoms(_ png: Data, completion: ((Result<String, Error>) -> Void)?) {
         let fm = FileManager.default
         let inbox = fm.homeDirectoryForCurrentUser.appendingPathComponent(".kingdoms/quickshot", isDirectory: true)
         let id = UUID().uuidString.lowercased()
@@ -49,43 +49,64 @@ enum QuickChat {
                                    attributes: [.posixPermissions: 0o700])
             try png.write(to: file, options: .atomic)
         } catch {
-            if interactive {
-                // Keep a recoverable copy even with History disabled.
-                let panel = NSSavePanel()
-                panel.nameFieldStringValue = "Screenshot.png"
-                panel.message = "Couldn't queue the screenshot for Kingdoms. Save a copy."
-                if panel.runModal() == .OK, let url = panel.url {
-                    do { try png.write(to: url, options: .atomic) }
-                    catch { NSApp.presentError(error) }
-                }
+            // History may be disabled. Retain a private copy without a save dialogue.
+            let recovery = fm.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/QuickShot/Recovery", isDirectory: true)
+            do {
+                try fm.createDirectory(at: recovery, withIntermediateDirectories: true,
+                                       attributes: [.posixPermissions: 0o700])
+                try png.write(to: recovery.appendingPathComponent(file.lastPathComponent), options: .atomic)
+                notice("Screenshot saved in ~/Library/Application Support/QuickShot/Recovery")
+            } catch {
+                notice("Couldn’t save the screenshot. Check available disk space.")
             }
             completion?(.failure(error))
             return
         }
-        func revealPending() {
+        func activationFailed(_ error: Error) {
             if fm.fileExists(atPath: file.path) {
-                NSWorkspace.shared.activateFileViewerSelecting([file])
+                notice("Screenshot queued. Open Kingdoms to attach it.")
             }
+            completion?(.failure(error))
         }
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.kingdoms.desktop") else {
-            revealPending()
-            completion?(.failure(ControlError("Kingdoms app not found")))
+        let bundleID = "io.kingdoms.v3"
+        let installed = URL(fileURLWithPath: "/Applications/Kingdoms.app")
+        guard let app = Bundle(url: installed)?.bundleIdentifier == bundleID
+                ? installed : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            activationFailed(ControlError("Kingdoms app not found"))
             return
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.openApplication(at: app, configuration: config) { running, error in
             DispatchQueue.main.async {
-                guard let running else {
-                    revealPending()
-                    completion?(.failure(error ?? ControlError("Failed to activate Kingdoms")))
+                guard let running, error == nil else {
+                    activationFailed(error ?? ControlError("Failed to activate Kingdoms"))
                     return
                 }
                 running.unhide()
-                running.activate()
+                guard running.isActive || running.activate() else {
+                    activationFailed(ControlError("Kingdoms could not come to the front"))
+                    return
+                }
                 completion?(.success(id))
             }
         }
+    }
+
+    private static func notice(_ message: String) {
+        let label = NSTextField(labelWithString: message)
+        label.sizeToFit()
+        label.setFrameOrigin(NSPoint(x: 16, y: 12))
+        let panel = NSPanel(contentRect: label.frame.insetBy(dx: -16, dy: -12),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView?.addSubview(label)
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = true
+        panel.center()
+        panel.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { panel.orderOut(nil) }
     }
 
     private static func captureSelected(_ finish: @escaping (CGImage?) -> Void) {
