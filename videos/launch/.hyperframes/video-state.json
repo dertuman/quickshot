@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "historyId": "3dfa66c3-82c1-49c2-85aa-983ce1840b92",
+  "currentRevision": null,
+  "pendingChanges": false,
+  "files": {
+    "assets/camera.mp4": {
+      "hash": "df163be283d23c63b387d35bfd07d7389aa5e4b3aec0e2d13df445e1f18cf2cf",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/df/df163be283d23c63b387d35bfd07d7389aa5e4b3aec0e2d13df445e1f18cf2cf"
+    },
+    "assets/gsap.min.js": {
+      "hash": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/92/92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    "assets/logo.svg": {
+      "hash": "55181b2a2a3ab49c9eea02622e7100b5f8dc9e119d0e50f518a1999c8281bfa2",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/55/55181b2a2a3ab49c9eea02622e7100b5f8dc9e119d0e50f518a1999c8281bfa2"
+    },
+    "assets/review.jpg": {
+      "hash": "72986a258582c283c405893a86d934b0446d4832db6830d3107fda624fdf5878",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/72/72986a258582c283c405893a86d934b0446d4832db6830d3107fda624fdf5878"
+    },
+    "assets/review.mp4": {
+      "hash": "59a80dcdf8ca2efdd308fb303b9a4679bba69f4c5f7d3b82d15684f4fc5e05f3",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/59/59a80dcdf8ca2efdd308fb303b9a4679bba69f4c5f7d3b82d15684f4fc5e05f3"
+    },
+    "demo.html": {
+      "hash": "e2f7ee026db162636fd4aa15634bc64d5a45fe25535ffdcb7715d2f481a07624",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/e2/e2f7ee026db162636fd4aa15634bc64d5a45fe25535ffdcb7715d2f481a07624"
+    },
+    "hyperframes.json": {
+      "hash": "df82ecb5090555a39e71a2a2f6f2d194bb2bf22d80dbadadb9d1287acdcf9fae",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/df/df82ecb5090555a39e71a2a2f6f2d194bb2bf22d80dbadadb9d1287acdcf9fae"
+    },
+    "index.html": {
+      "hash": "e14214f1cfbcbc56997906b62fb3502b261f05a24a2c995802a005763d0f99ea",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/3dfa66c3-82c1-49c2-85aa-983ce1840b92/blobs/e1/e14214f1cfbcbc56997906b62fb3502b261f05a24a2c995802a005763d0f99ea"
+    }
+  },
+  "revisions": {},
+  "checks": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "snapshots": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "renders": {
+    "latest": {
+      "id": "8bcf577f-a3b8-464d-8f91-f30f79365266",
+      "completedAt": 1796568762983,
+      "output": "/Users/alexandertalaverakarslake/Documents/GitHub/quickshot/videos/launch/output/quickshot-x.mp4",
+      "status": "completed",
+      "revision": null
+    },
+    "retainedRevisions": []
+  },
+  "pendingArtifactCleanup": []
+}

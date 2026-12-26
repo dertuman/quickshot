@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "historyId": "f7ad405d-8e7e-49dc-9153-856cbea88127",
+  "currentRevision": "b5b0a37d-5440-4009-9a72-83b14f91de69",
+  "pendingChanges": false,
+  "files": {
+    "README.md": {
+      "hash": "1dce2122ab2c8cffb798ed807e3012efabc3ec915c3465fa7b06dbe029d48d8d",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/1d/1dce2122ab2c8cffb798ed807e3012efabc3ec915c3465fa7b06dbe029d48d8d"
+    },
+    "assets/clip-s3.mp4": {
+      "hash": "07c1f438697250a1290efb285b276978825ce20b87882aa71531ed398e627dec",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/07/07c1f438697250a1290efb285b276978825ce20b87882aa71531ed398e627dec"
+    },
+    "assets/gsap.min.js": {
+      "hash": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/92/92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    "assets/logo.svg": {
+      "hash": "55181b2a2a3ab49c9eea02622e7100b5f8dc9e119d0e50f518a1999c8281bfa2",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/55/55181b2a2a3ab49c9eea02622e7100b5f8dc9e119d0e50f518a1999c8281bfa2"
+    },
+    "assets/s1-freeze.jpg": {
+      "hash": "8f5874f821d0cf479ba9eb034a01f90526af7b41705102c9e79be65a12ca0c09",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/8f/8f5874f821d0cf479ba9eb034a01f90526af7b41705102c9e79be65a12ca0c09"
+    },
+    "hyperframes.json": {
+      "hash": "df82ecb5090555a39e71a2a2f6f2d194bb2bf22d80dbadadb9d1287acdcf9fae",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/df/df82ecb5090555a39e71a2a2f6f2d194bb2bf22d80dbadadb9d1287acdcf9fae"
+    },
+    "index.html": {
+      "hash": "7610a066044ab886572f6459b9cbacb0f7ce369a388173446afc434f8f8a1420",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/76/7610a066044ab886572f6459b9cbacb0f7ce369a388173446afc434f8f8a1420"
+    },
+    "assets/clip-s1.mp4": {
+      "hash": "f95231eadbc631b4da7c4673f358a24d66d54e5084371606fbe95cd9118331da",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/f9/f95231eadbc631b4da7c4673f358a24d66d54e5084371606fbe95cd9118331da"
+    },
+    "assets/clip-s2.mp4": {
+      "hash": "c244c507ba6517ae9632927f5cf322f7f751a6f5773ddc451bf631a52fbe158b",
+      "content": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/c2/c244c507ba6517ae9632927f5cf322f7f751a6f5773ddc451bf631a52fbe158b"
+    }
+  },
+  "revisions": {
+    "b5b0a37d-5440-4009-9a72-83b14f91de69": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1796653249299,
+      "endedAt": 1796653249299,
+      "files": {
+        "index.html": {
+          "before": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/ac/acb26093c9cd3ef7af1d8db996ed118cc3c9e82a2682dab9d6faaad1d2bf175c",
+          "after": "/Users/alexandertalaverakarslake/.cache/hyperframes/history/f7ad405d-8e7e-49dc-9153-856cbea88127/blobs/76/7610a066044ab886572f6459b9cbacb0f7ce369a388173446afc434f8f8a1420"
+        }
+      }
+    }
+  },
+  "checks": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "snapshots": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "renders": {
+    "latest": {
+      "id": "d4779534-14dd-4cce-839f-abf4050ce1e9",
+      "completedAt": 1796653265003,
+      "output": "/Users/alexandertalaverakarslake/Documents/GitHub/quickshot/videos/obs-killer/output/quickshot-obs-killer.mp4",
+      "status": "completed",
+      "revision": "b5b0a37d-5440-4009-9a72-83b14f91de69"
+    },
+    "retainedRevisions": [
+      "b5b0a37d-5440-4009-9a72-83b14f91de69"
+    ]
+  },
+  "pendingArtifactCleanup": []
+}

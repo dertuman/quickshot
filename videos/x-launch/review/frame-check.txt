@@ -1,0 +1,5 @@
+1440/1440 frames decode; exact 60 fps timeline; H264 yuv420p; no audio
+snap: 450/450 frames compared; mean 0.9776; min 0.9725; below .95: 0
+record-ui: 408/408 frames compared; mean 0.9725; min 0.9391; below .95: 20
+record-export: 204/204 frames compared; mean 0.9910; min 0.9897; below .95: 0
+guides: 210/210 frames compared; mean 0.9723; min 0.9305; below .95: 26

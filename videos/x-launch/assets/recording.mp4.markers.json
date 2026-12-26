@@ -1,0 +1,24 @@
+{
+  "duration" : 4.4749380350112915,
+  "markers" : [
+
+  ],
+  "ok" : true,
+  "path" : "\/Users\/alexandertalaverakarslake\/Documents\/GitHub\/quickshot\/videos\/x-launch\/assets\/recording.mp4",
+  "state" : "finished",
+  "stats" : {
+    "audio" : {
+
+    },
+    "codec" : "hvc1",
+    "dropped_busy" : 0,
+    "frames" : 206,
+    "held" : 44,
+    "idle" : 327,
+    "mbps" : 13.716863999999999,
+    "micMode" : "standard",
+    "paced" : 38,
+    "quality" : "high",
+    "written" : 168
+  }
+}
